@@ -37,6 +37,7 @@ export function Hud({ gameRef, phase, events, menuInfo, muted, isTouch, onToggle
   const brakeRef = useRef<HTMLDivElement>(null)
   const flagRef = useRef<HTMLSpanElement>(null)
   const camRef = useRef<HTMLSpanElement>(null)
+  const miniLapRef = useRef<HTMLSpanElement>(null)
   const rpmRefs = useRef<(HTMLSpanElement | null)[]>([])
   const mapRefs = useRef<(SVGCircleElement | null)[]>([])
   const playerHaloRef = useRef<SVGCircleElement>(null)
@@ -79,6 +80,7 @@ export function Hud({ gameRef, phase, events, menuInfo, muted, isTouch, onToggle
       if (posRef.current) posRef.current.textContent = String(t.position)
       if (lapRef.current) lapRef.current.textContent = String(t.lap)
       if (lapsRef.current) lapsRef.current.textContent = String(t.laps)
+      if (miniLapRef.current) miniLapRef.current.textContent = `LAP ${Math.min(t.lap, t.laps)}/${t.laps}`
       if (raceTimeRef.current) raceTimeRef.current.textContent = formatTime(t.raceTime)
       if (lapTimeRef.current) lapTimeRef.current.textContent = formatTime(t.lapTime)
       if (bestRef.current) bestRef.current.textContent = t.bestLap != null ? formatTime(t.bestLap) : '–:––.–––'
@@ -202,6 +204,9 @@ export function Hud({ gameRef, phase, events, menuInfo, muted, isTouch, onToggle
             </div>
           </div>
         </div>
+        <span className="hud-mini-lap tnum" ref={miniLapRef}>
+          LAP 1/3
+        </span>
 
         <div className="cut hud-timing">
           <div className="cut__in hud-timing__in">

@@ -82,7 +82,7 @@ export function makeAsphaltTextures(anisotropy = 8) {
       const macro = fbm(u, v, 4, 11, 4)
       const mid = fbm(u, v, 22, 31, 3)
       const grain = hash2(x, y, 7)
-      let val = 44 + (macro - 0.5) * 22 + (mid - 0.5) * 14 + (grain - 0.5) * 18
+      let val = 57 + (macro - 0.5) * 16 + (mid - 0.5) * 10 + (grain - 0.5) * 14
       const i = (y * S + x) * 4
       d[i] = val * 1.02
       d[i + 1] = val * 1.01
@@ -94,18 +94,18 @@ export function makeAsphaltTextures(anisotropy = 8) {
   const rng = makeRng(9001)
 
   // exposed aggregate — thousands of tiny mineral chips
-  for (let i = 0; i < 15000; i++) {
+  for (let i = 0; i < 11000; i++) {
     const x = rng() * S
     const y = rng() * S
-    const r = 0.35 + rng() * 1.35
+    const r = 0.3 + rng() * 1.1
     const light = rng()
-    const a = 0.05 + rng() * 0.2
+    const a = 0.04 + rng() * 0.13
     ctx.fillStyle =
-      light > 0.62
-        ? `rgba(176,172,164,${a})`
-        : light > 0.3
-          ? `rgba(96,97,97,${a * 1.3})`
-          : `rgba(12,12,13,${a * 1.6})`
+      light > 0.66
+        ? `rgba(150,148,144,${a})`
+        : light > 0.32
+          ? `rgba(84,85,86,${a * 1.25})`
+          : `rgba(18,18,20,${a * 1.5})`
     ctx.beginPath()
     ctx.arc(x, y, r, 0, Math.PI * 2)
     ctx.fill()
@@ -119,8 +119,8 @@ export function makeAsphaltTextures(anisotropy = 8) {
     const ry = 30 + rng() * 100
     const rot = rng() * Math.PI
     const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1)
-    g.addColorStop(0, 'rgba(14,15,17,0.34)')
-    g.addColorStop(0.7, 'rgba(16,17,19,0.2)')
+    g.addColorStop(0, 'rgba(14,15,17,0.2)')
+    g.addColorStop(0.7, 'rgba(16,17,19,0.11)')
     g.addColorStop(1, 'rgba(16,17,19,0)')
     for (let ox = -1; ox <= 1; ox++) {
       for (let oy = -1; oy <= 1; oy++) {
@@ -158,7 +158,7 @@ export function makeAsphaltTextures(anisotropy = 8) {
 
   // faint rubber dusting
   for (let i = 0; i < 26; i++) {
-    ctx.fillStyle = `rgba(8,8,9,${0.04 + rng() * 0.05})`
+    ctx.fillStyle = `rgba(8,8,9,${0.025 + rng() * 0.035})`
     ctx.beginPath()
     ctx.ellipse(rng() * S, rng() * S, 60 + rng() * 150, 12 + rng() * 36, rng() * Math.PI, 0, Math.PI * 2)
     ctx.fill()
@@ -177,7 +177,7 @@ export function makeAsphaltTextures(anisotropy = 8) {
       const v = y / R
       const n = fbm(u, v, 10, 51, 4)
       const streak = fbm(u * 0.35, v * 3.2, 8, 91, 2)
-      const val = Math.round(255 * (0.78 + (n - 0.5) * 0.22 + (streak - 0.5) * 0.22))
+      const val = Math.round(255 * (0.84 + (n - 0.5) * 0.12 + (streak - 0.5) * 0.1))
       const i = (y * R + x) * 4
       rimg.data[i] = val
       rimg.data[i + 1] = val

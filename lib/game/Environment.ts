@@ -56,12 +56,12 @@ export interface EnvironmentQuality {
 }
 
 export class Environment {
-  readonly sunDir = new THREE.Vector3(-0.63, 0.285, -0.6).normalize()
+  readonly sunDir = new THREE.Vector3(-0.64, 0.255, -0.6).normalize()
   readonly sky: Sky
   readonly sunLight: THREE.DirectionalLight
   readonly hemiLight: THREE.HemisphereLight
   readonly waterNormal: THREE.Texture
-  readonly fogColor = new THREE.Color(0xd2b192)
+  readonly fogColor = new THREE.Color(0xd9b391)
   private time = 0
   private track: Track
   private terrainHalf = 1600
@@ -75,26 +75,25 @@ export class Environment {
 
     /* ---------------- renderer defaults ---------------- */
     renderer.shadowMap.enabled = true
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    renderer.shadowMap.type = THREE.PCFShadowMap
     renderer.toneMapping = THREE.ACESFilmicToneMapping
     renderer.toneMappingExposure = 0.92
 
     /* ---------------- atmosphere ---------------- */
-    scene.fog = new THREE.FogExp2(this.fogColor.getHex(), 0.00068)
+    scene.fog = new THREE.FogExp2(this.fogColor.getHex(), 0.0005)
     scene.background = this.fogColor.clone()
 
     const sky = new Sky()
     sky.scale.setScalar(5200)
     const u = sky.material.uniforms
-    u.turbidity.value = 3.2
-    u.rayleigh.value = 1.45
-    u.mieCoefficient.value = 0.0066
-    u.mieDirectionalG.value = 0.86
+    u.rayleigh.value = 2.1
+    u.mieCoefficient.value = 0.0085
+    u.mieDirectionalG.value = 0.88
     u.sunPosition.value.copy(this.sunDir)
-    u.cloudCoverage.value = 0.46
-    u.cloudDensity.value = 0.46
-    u.cloudElevation.value = 0.42
-    u.cloudScale.value = 0.00042
+    u.cloudCoverage.value = 0.52
+    u.cloudDensity.value = 0.48
+    u.cloudElevation.value = 0.36
+    u.cloudScale.value = 0.00038
     u.cloudSpeed.value = 0.000035
     u.time.value = 0
     sky.frustumCulled = false
@@ -102,7 +101,7 @@ export class Environment {
     this.sky = sky
 
     /* ---------------- lights ---------------- */
-    const sun = new THREE.DirectionalLight(0xffd2a4, 3.55)
+    const sun = new THREE.DirectionalLight(0xffc68f, 4.3)
     sun.position.copy(this.sunDir).multiplyScalar(170)
     sun.castShadow = true
     sun.shadow.mapSize.set(quality.shadowSize, quality.shadowSize)
@@ -118,7 +117,7 @@ export class Environment {
     scene.add(sun.target)
     this.sunLight = sun
 
-    const hemi = new THREE.HemisphereLight(0xa9c2e6, 0x5b4c3a, 0.62)
+    const hemi = new THREE.HemisphereLight(0xa9c2e6, 0x5b4c3a, 0.5)
     scene.add(hemi)
     this.hemiLight = hemi
     const fill = new THREE.AmbientLight(0xffe3c8, 0.1)
@@ -131,10 +130,9 @@ export class Environment {
       const envSky = new Sky()
       envSky.scale.setScalar(80)
       const eu = envSky.material.uniforms
-      eu.turbidity.value = 3.2
-      eu.rayleigh.value = 1.45
-      eu.mieCoefficient.value = 0.0066
-      eu.mieDirectionalG.value = 0.86
+      eu.rayleigh.value = 2.1
+      eu.mieCoefficient.value = 0.0085
+      eu.mieDirectionalG.value = 0.88
       eu.sunPosition.value.copy(this.sunDir)
       eu.cloudCoverage.value = 0.4
       eu.cloudDensity.value = 0.4
@@ -149,7 +147,7 @@ export class Environment {
       envScene.add(ground)
       const rt = pmrem.fromScene(envScene, 0.035, 0.1, 300)
       scene.environment = rt.texture
-      scene.environmentIntensity = 0.78
+      scene.environmentIntensity = 0.58
       pmrem.dispose()
     }
 
@@ -177,16 +175,20 @@ export class Environment {
   /* ================================================================ */
 
   private rawHeight(x: number, z: number) {
-    const n = fbm2(x * 0.0021 + 11.3, z * 0.0021 - 4.7, 5, 3)
-    const n2 = fbm2(x * 0.0075 - 3.1, z * 0.0075 + 8.2, 4, 17)
-    let h = -4 + n * 28 + (n2 - 0.5) * 9
-    h += 15 * fbm2(x * 0.0011 + 2.2, z * 0.0011 - 1.4, 3, 29)
-    // ridge builds volume behind the circuit
-    const ridge = Math.exp(-((x - 360) ** 2 / (2 * 330 ** 2) + (z - 420) ** 2 / (2 * 420 ** 2)))
-    h += ridge * 26
+    const n = fbm2(x * 0.0019 + 11.3, z * 0.0019 - 4.7, 5, 3)
+    const n2 = fbm2(x * 0.007 - 3.1, z * 0.007 + 8.2, 4, 17)
+    let h = -3 + n * 15 + (n2 - 0.5) * 5
+    h += 7 * fbm2(x * 0.0011 + 2.2, z * 0.0011 - 1.4, 3, 29)
+    // rolling ridges frame the circuit without hiding the horizon
+    const ridgeN = Math.exp(-((x - 420) ** 2 / (2 * 360 ** 2) + (z - 470) ** 2 / (2 * 430 ** 2)))
+    h += ridgeN * 22
+    const ridgeW = Math.exp(-((x + 310) ** 2 / (2 * 220 ** 2) + (z - 420) ** 2 / (2 * 200 ** 2)))
+    h += ridgeW * 10
+    const ridgeS = Math.exp(-((x - 250) ** 2 / (2 * 300 ** 2) + (z + 390) ** 2 / (2 * 230 ** 2)))
+    h += ridgeS * 12
     // coastal drop toward the west
-    const wiggle = Math.sin(z * 0.0031 + x * 0.0014) * 46 + Math.sin(z * 0.0082) * 16
-    const coast = smoothstep(-520, -790, x + wiggle - 30)
+    const wiggle = Math.sin(z * 0.0031 + x * 0.0014) * 40 + Math.sin(z * 0.0082) * 14
+    const coast = smoothstep(-460, -760, x + wiggle - 30)
     h = lerp(h, -36, coast)
     return h
   }
@@ -221,11 +223,11 @@ export class Environment {
     const colors = new Float32Array(cols * cols * 3)
     const indices: number[] = []
 
-    const cDark = new THREE.Color(0x3d4a25)
-    const cMid = new THREE.Color(0x5c6836)
-    const cDry = new THREE.Color(0x8b7c4d)
-    const cRock = new THREE.Color(0x6e6a60)
-    const cSand = new THREE.Color(0x8e7a5b)
+    const cDark = new THREE.Color(0x294621)
+    const cMid = new THREE.Color(0x4f7032)
+    const cDry = new THREE.Color(0x87794a)
+    const cRock = new THREE.Color(0x655f55)
+    const cSand = new THREE.Color(0x9a8463)
     const tmp = new THREE.Color()
     const tmp2 = new THREE.Color()
 
@@ -259,8 +261,8 @@ export class Environment {
         const fine = fbm2(x * 0.05, z * 0.05, 2, 61)
         tmp.copy(cMid)
         tmp.lerp(cDark, clamp((patch - 0.38) * 1.8, 0, 1))
-        tmp.lerp(cDry, clamp((fbm2(x * 0.021 - 4, z * 0.021 + 7, 3, 73) - 0.58) * 3.4, 0, 0.75))
-        tmp.lerp(cRock, clamp((h - 26) / 34, 0, 0.85))
+        tmp.lerp(cDry, clamp((fbm2(x * 0.021 - 4, z * 0.021 + 7, 3, 73) - 0.62) * 2.2, 0, 0.5))
+        tmp.lerp(cRock, clamp((h - 19) / 22, 0, 0.85))
         tmp.lerp(cSand, clamp((-10 - h) / 10, 0, 1))
         tmp2.setScalar(0.9 + fine * 0.2)
         tmp.multiply(tmp2)
@@ -366,7 +368,7 @@ export class Environment {
 
   private buildVegetation(scene: THREE.Scene, budget: number) {
     const rng = makeRng(20260417)
-    const startExclusion = (x: number, z: number) => x > -95 && x < 115 && z > -160 && z < 190
+    const startExclusion = (x: number, z: number) => x > -37 && x < 115 && z > -150 && z < 175
     type Tree = { x: number; y: number; z: number; scale: number; rot: number; tint: number; sy: number }
     const pines: Tree[] = []
     const leafy: Tree[] = []
@@ -383,14 +385,14 @@ export class Environment {
       if (x < -500 + Math.sin(z * 0.01) * 35) continue
       if (startExclusion(x, z)) continue
       const coarse = this.track.distanceToCenter(x, z, 10)
-      if (coarse.dist < 46) continue
-      if (coarse.dist < 90 && rng() > 0.55) continue
+      if (coarse.dist < 39) continue
+      if (coarse.dist < 72 && rng() > 0.62) continue
       const h = this.terrainHeightAt(x, z)
       if (h < -9) continue
       const grove = fbm2(x * 0.009 + 2.2, z * 0.009 - 5.1, 3, 87)
-      if (grove < 0.4 && rng() > 0.18) continue
+      if (grove < 0.37 && rng() > 0.22) continue
       const isPine = pines.length < pineTarget && (leafy.length >= leafTarget || grove > 0.47 || rng() < 0.68)
-      const scale = lerp(0.62, 1.32, rng()) * (coarse.dist < 110 ? 0.86 : 1)
+      const scale = lerp(0.7, 1.32, rng()) * (coarse.dist < 100 ? 0.84 : 1)
       const tree: Tree = {
         x,
         y: h - 0.15,
@@ -454,7 +456,7 @@ export class Environment {
       const c3 = new THREE.ConeGeometry(1.3, 3.5, 8)
       c3.translate(0, 9.35, 0)
       const foliage = mergeGeometries([c1, c2, c3], false)!
-      makeInstances(pines, trunk, foliage, [0x32451f, 0x3e5127, 0x4a5a2d, 0x2b3d21, 0x566035], 'pine')
+      makeInstances(pines, trunk, foliage, [0x2c3f1e, 0x354a24, 0x40522a, 0x26381d, 0x4a5a2f], 'pine')
     }
     // broadleaf
     if (leafy.length) {
@@ -473,7 +475,7 @@ export class Environment {
       blobs.push(makeBlob(1.6, 0.3, 7.0, -1.1, 1.05, 0.82, 1))
       blobs.push(makeBlob(1.5, -0.4, 5.4, 1.7, 1, 0.88, 0.95))
       const foliage = mergeGeometries(blobs, false)!
-      makeInstances(leafy, trunk, foliage, [0x4f5a2b, 0x626a33, 0x6f7038, 0x7d7140, 0x485426], 'oak')
+      makeInstances(leafy, trunk, foliage, [0x465325, 0x58622e, 0x677038, 0x756a3c, 0x3d4b22], 'oak')
     }
 
     // low shrubs / scrub along the verges

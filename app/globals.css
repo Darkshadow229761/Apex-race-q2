@@ -347,7 +347,7 @@ input[type='range']:focus-visible {
   inset: 0;
   pointer-events: none;
   background:
-    linear-gradient(90deg, rgba(5, 6, 8, 0.95) 0%, rgba(5, 6, 8, 0.86) 24%, rgba(5, 6, 8, 0.42) 46%, rgba(5, 6, 8, 0) 66%),
+    linear-gradient(90deg, rgba(5, 6, 8, 0.96) 0%, rgba(5, 6, 8, 0.9) 28%, rgba(5, 6, 8, 0.58) 44%, rgba(5, 6, 8, 0.12) 58%, rgba(5, 6, 8, 0) 70%),
     linear-gradient(0deg, rgba(5, 6, 8, 0.92) 0%, rgba(5, 6, 8, 0) 34%),
     linear-gradient(180deg, rgba(5, 6, 8, 0.72) 0%, rgba(5, 6, 8, 0) 15%);
 }
@@ -752,6 +752,10 @@ input[type='range']:focus-visible {
   flex: none;
 }
 
+.hud-mini-lap {
+  display: none;
+}
+
 .hud-tower__in {
   display: flex;
   align-items: stretch;
@@ -901,8 +905,9 @@ input[type='range']:focus-visible {
   margin-top: 2px;
   font-size: 0.5rem;
   font-weight: 700;
-  letter-spacing: 0.18em;
+  letter-spacing: 0.11em;
   text-transform: uppercase;
+  white-space: nowrap;
   color: var(--muted);
 }
 
@@ -1127,7 +1132,7 @@ input[type='range']:focus-visible {
 .hud-events {
   position: absolute;
   left: 50%;
-  top: clamp(96px, 13.5vh, 128px);
+  top: clamp(126px, 15.5vh, 152px);
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
@@ -1481,8 +1486,8 @@ input[type='range']:focus-visible {
 
 .race-root--touch .hud-speed {
   right: max(10px, env(safe-area-inset-right));
-  bottom: calc(184px + env(safe-area-inset-bottom));
-  width: 214px;
+  bottom: calc(244px + env(safe-area-inset-bottom));
+  width: 198px;
   --cut: 16px;
 }
 
@@ -1492,7 +1497,7 @@ input[type='range']:focus-visible {
 }
 
 .race-root--touch .hud-speed__num {
-  font-size: 3.45rem;
+  font-size: 3.05rem;
   min-width: 2.96ch;
 }
 
@@ -1558,6 +1563,14 @@ input[type='range']:focus-visible {
 
 .race-root--touch .hud-events {
   top: 76px;
+}
+
+.race-root--touch .hud-map__foot {
+  justify-content: center;
+}
+
+.race-root--touch .hud-map__foot span:first-child {
+  display: none;
 }
 
 .race-root--touch .hud-hint {
@@ -2213,6 +2226,21 @@ input[type='range']::-moz-range-thumb {
     display: none;
   }
 
+  .hud-mini-lap {
+    display: flex;
+    align-items: center;
+    position: absolute;
+    left: max(10px, env(safe-area-inset-left));
+    top: 100%;
+    padding: 5px 10px 4px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--fg);
+    font: italic 800 0.72rem/1 var(--font-display);
+    letter-spacing: 0.12em;
+    clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
+  }
+
   .hud-map {
     display: none;
   }
@@ -2268,7 +2296,7 @@ input[type='range']::-moz-range-thumb {
   }
 
   .hud-events {
-    top: 92px;
+    top: 118px;
   }
 }
 

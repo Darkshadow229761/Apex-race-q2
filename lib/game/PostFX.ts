@@ -15,8 +15,8 @@ const SSAO_SHADER = {
     uProj: { value: new THREE.Matrix4() },
     uInvProj: { value: new THREE.Matrix4() },
     uTexel: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
-    uRadius: { value: 0.9 },
-    uIntensity: { value: 0.95 },
+    uRadius: { value: 0.8 },
+    uIntensity: { value: 0.72 },
     uTime: { value: 0 },
   },
   vertexShader: /* glsl */ `
@@ -108,12 +108,12 @@ const GRADE_SHADER = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
     uTime: { value: 0 },
-    uVignette: { value: 0.86 },
-    uSaturation: { value: 1.07 },
-    uContrast: { value: 1.035 },
-    uShadowTint: { value: new THREE.Vector3(0.94, 0.985, 1.065) },
-    uHighlightTint: { value: new THREE.Vector3(1.055, 1.0, 0.935) },
-    uGrain: { value: 0.014 },
+    uVignette: { value: 0.9 },
+    uSaturation: { value: 1.1 },
+    uContrast: { value: 1.02 },
+    uShadowTint: { value: new THREE.Vector3(0.955, 0.99, 1.05) },
+    uHighlightTint: { value: new THREE.Vector3(1.045, 1.0, 0.94) },
+    uGrain: { value: 0.006 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -195,12 +195,32 @@ export class PostFX {
     composer.addPass(new RenderPass(scene, camera))
 
     const ssao = new ShaderPass(SSAO_SHADER)
-    ssao.uniforms.tDepth.value = depthTexture
+    // RenderPass draws into the composer's current read buffer, which can alternate between
+    // its two targets. The depth texture is therefore bound in render().
+    ssao.uniforms.tDepth.value = composer.readBuffer.depthTexture
     ssao.enabled = high
     composer.addPass(ssao)
     this.ssaoPass = ssao
 
-    const bloom = new UnrealBloomPass(new THREE.Vector2(this.width, this.height), high ? 0.24 : 0.16, 0.62, 0.92)
+    const bloom = new UnrealBloomPass(new THREE.Vector2(this.width, this.height), high ? 0.12 : 0.08, 0.55, 0.82)
+    // Cap HDR energy in the high-pass stage. The sky shader and clearcoat highlights can be many
+    // times brighter than mid-grey; soft-compressing them keeps bloom cinematic instead of blowing out.
+    bloom.materialHighPassFilter.fragmentShader = /* glsl */ `
+      uniform sampler2D tDiffuse;
+      uniform float luminosityThreshold;
+      uniform float smoothWidth;
+      varying vec2 vUv;
+      void main() {
+        vec3 c = max(texture2D(tDiffuse, vUv).rgb, vec3(0.0));
+        float peak = max(c.r, max(c.g, c.b));
+        float compressed = 1.0 - exp(-peak * 0.9);
+        c *= compressed / max(peak, 0.0001);
+        float v = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        float alpha = smoothstep(luminosityThreshold, luminosityThreshold + smoothWidth, v);
+        gl_FragColor = vec4(c * alpha, 1.0);
+      }
+    `
+    bloom.materialHighPassFilter.needsUpdate = true
     composer.addPass(bloom)
     this.bloomPass = bloom
 
@@ -227,16 +247,16 @@ export class PostFX {
   setHigh(high: boolean) {
     this.high = high
     this.ssaoPass.enabled = high
-    this.bloomPass.strength = high ? 0.24 : 0.16
+    this.bloomPass.strength = high ? 0.12 : 0.08
   }
 
   render(dt: number, camera: THREE.PerspectiveCamera) {
     const u = this.ssaoPass.uniforms
+    u.tDepth.value = this.composer.readBuffer.depthTexture
     u.cameraNear.value = camera.near
     u.cameraFar.value = camera.far
     u.uProj.value.copy(camera.projectionMatrix)
     u.uInvProj.value.copy(camera.projectionMatrixInverse)
-    u.uTime.value += dt
     this.gradePass.uniforms.uTime.value += dt
     this.composer.render(dt)
     void this.renderer

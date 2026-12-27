@@ -97,7 +97,7 @@ export class RaceGame {
   private lastPlayerPosition = 7
   private lastLightStage = -1
   private lastCountNumber = 0
-  private clock = new THREE.Clock()
+  private lastFrameTime = 0
   private raf = 0
   private running = true
 
@@ -107,6 +107,7 @@ export class RaceGame {
   private lastGear = new Map<string, number>()
   private lastWallFx = new Map<string, number>()
   private collisionCooldown = 0
+  private debugAi: AIDriver | null = null
 
   private qualityHigh: boolean
   private pixelRatio = 1
@@ -160,7 +161,7 @@ export class RaceGame {
     this.env = new Environment(this.scene, this.renderer, this.track, {
       high: this.qualityHigh,
       shadowSize: this.qualityHigh ? 2048 : 1024,
-      treeBudget: this.qualityHigh ? 960 : 520,
+      treeBudget: this.qualityHigh ? 1150 : 560,
     })
     this.scenery = buildTrackScenery(this.track, this.scene, this.qualityHigh ? 8 : 4)
     this.rig = new CameraRig(window.innerWidth / Math.max(1, window.innerHeight))
@@ -267,7 +268,7 @@ export class RaceGame {
     window.addEventListener('blur', this.onBlur)
     document.addEventListener('visibilitychange', this.onVisibility)
 
-    this.clock.start()
+    this.lastFrameTime = performance.now()
     this.raf = requestAnimationFrame(this.frame)
   }
 
@@ -388,7 +389,7 @@ export class RaceGame {
       this.keys.clear()
       this.touch = { left: false, right: false, throttle: false, brake: false, handbrake: false }
     } else {
-      this.clock.getDelta()
+      this.lastFrameTime = performance.now()
     }
   }
 
@@ -521,7 +522,8 @@ export class RaceGame {
   private readPlayerInput() {
     const k = this.keys
     const t = this.touch
-    const steer = (k.has('KeyD') || k.has('ArrowRight') || t.right ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') || t.left ? 1 : 0)
+    // Positive steering rotates the chassis toward +X, which is screen-left for the chase camera.
+    const steer = (k.has('KeyA') || k.has('ArrowLeft') || t.left ? 1 : 0) - (k.has('KeyD') || k.has('ArrowRight') || t.right ? 1 : 0)
     const throttle = k.has('KeyW') || k.has('ArrowUp') || t.throttle ? 1 : 0
     const brake = k.has('KeyS') || k.has('ArrowDown') || t.brake ? 1 : 0
     const handbrake = k.has('Space') || t.handbrake ? 1 : 0
@@ -538,7 +540,9 @@ export class RaceGame {
   private frame = () => {
     if (!this.running) return
     this.raf = requestAnimationFrame(this.frame)
-    const rawDt = this.clock.getDelta()
+    const now = performance.now()
+    const rawDt = (now - this.lastFrameTime) / 1000
+    this.lastFrameTime = now
     const dt = Math.min(0.05, Math.max(0.0001, rawDt))
     if (this.paused) {
       this.postfx.render(0, this.rig.camera)
@@ -672,7 +676,7 @@ export class RaceGame {
     }
     this.lastOrderIds = this.computeOrder().map((v) => v.id)
     this.lastPlayerPosition = this.player.position
-    this.clock.getDelta()
+    this.lastFrameTime = performance.now()
     this.callbacks.onPhase('racing')
   }
 
@@ -697,7 +701,8 @@ export class RaceGame {
       this.aiClock += step
       const ctx = { player: this.player, vehicles: this.vehicles, raceTime: this.aiClock, greenTime: 0 }
       for (const ai of this.ais) ai.driver.update(step, ctx)
-      if (this.phase === 'finished') this.finishedAutopilot(step)
+      if (this.debugAi && this.phase === 'racing') this.debugAi.update(step, ctx)
+      else if (this.phase === 'finished') this.finishedAutopilot(step)
 
       for (const v of this.vehicles) {
         const res = v.step(step, this.track, false)
@@ -1357,6 +1362,30 @@ export class RaceGame {
   /* ================================================================ */
   /* Debug / testing helpers                                          */
   /* ================================================================ */
+
+  /** QA helper: let an AI racecraft controller drive the player's car. */
+  debugEnableAutopilot(sourceId = 'veloce') {
+    const source = AI_DRIVERS.find((d) => d.id === sourceId) ?? AI_DRIVERS[0]
+    const cfg: DriverConfig = { ...source, id: 'apex-auto', isPlayer: true, number: this.player.config.number }
+    this.debugAi = new AIDriver(this.player, cfg, this.track, 'ace')
+    this.debugAi.prepareRace('ace', 424242)
+  }
+
+  debugDisableAutopilot() {
+    this.debugAi = null
+  }
+
+  /** Advance the simulation without waiting on render frames (used by automated QA and tuning). */
+  debugAdvance(seconds: number, dt = 1 / 60) {
+    const steps = Math.max(1, Math.round(seconds / dt))
+    for (let i = 0; i < steps; i++) this.update(dt)
+    return this.debugState()
+  }
+
+  /** Render a single composed frame after debugAdvance(). */
+  debugRender(dt = 1 / 60) {
+    this.postfx.render(dt, this.rig.camera)
+  }
 
   /** Exposed for automated QA and tuning. */
   debugState() {

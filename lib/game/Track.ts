@@ -89,8 +89,9 @@ export class Track {
   readonly cornerCount: number
 
   constructor() {
+    // control points are authored as [x, z, elevation] for easy reading against the plan view
     const pts = TRACK_CONTROL_POINTS.map(
-      ([x, y, z]) => new THREE.Vector3(x * WORLD_SCALE, y, z * WORLD_SCALE),
+      ([x, z, y]) => new THREE.Vector3(x * WORLD_SCALE, y, z * WORLD_SCALE),
     )
     this.curve = new THREE.CatmullRomCurve3(pts, true, 'centripetal', 0.5)
     this.curve.arcLengthDivisions = 5000
@@ -252,22 +253,25 @@ export class Track {
       this.racingLine[i] = clamp(lineSmooth[i], -3.3, 3.3)
     }
 
-    // Count distinct corners for UI copy
-    let corners = 0
-    let inCorner = false
+    // Count distinct corner peaks (local curvature maxima) for UI copy
+    const peaks: { i: number; k: number }[] = []
     for (let i = 0; i < this.N; i++) {
-      const c = Math.abs(kSmooth[i]) > 0.012
-      if (c && !inCorner) corners++
-      if (!c) {
-        // small hysteresis gap before allowing another corner
-        let gap = 0
-        for (let k = 1; k < 14; k++) if (Math.abs(kSmooth[mod(i + k, this.N)]) > 0.012) gap = k
-        if (gap === 0) inCorner = false
+      const k = Math.abs(kSmooth[i])
+      if (k < 0.011) continue
+      if (k < Math.abs(kSmooth[mod(i - 1, this.N)]) || k < Math.abs(kSmooth[mod(i + 1, this.N)])) continue
+      const last = peaks[peaks.length - 1]
+      if (last && i - last.i < 42) {
+        if (k > last.k) peaks[peaks.length - 1] = { i, k }
       } else {
-        inCorner = true
+        peaks.push({ i, k })
       }
     }
-    this.cornerCount = Math.max(1, corners)
+    if (peaks.length > 1) {
+      const first = peaks[0]
+      const last = peaks[peaks.length - 1]
+      if (first.i + this.N - last.i < 42 && first.k > last.k) peaks.pop()
+    }
+    this.cornerCount = Math.min(12, Math.max(3, peaks.length))
 
     // normalised minimap outline
     const pad = 6

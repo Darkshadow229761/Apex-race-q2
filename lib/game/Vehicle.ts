@@ -28,7 +28,7 @@ export interface StepResult {
 
 const WHEELBASE = 2.76
 const DRAG = 0.00033
-const ROLL = 0.32
+const ROLL = 0.032
 
 export class Vehicle {
   readonly config: DriverConfig

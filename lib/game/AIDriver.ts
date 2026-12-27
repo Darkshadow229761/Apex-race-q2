@@ -76,13 +76,13 @@ export class AIDriver {
     this.startBoost = 0
 
     const ai = this.config.ai
-    const cornerGrip = 1.52 * 1.13 * this.vehicle.tuning.gripScale
-    const brakeAccel = 23.5 * this.vehicle.tuning.brakeScale
+    const cornerGrip = 1.52 * 1.055 * this.vehicle.tuning.gripScale
+    const brakeAccel = 24.5 * this.vehicle.tuning.brakeScale
     const base = buildSpeedProfile(this.track, cornerGrip, brakeAccel)
     const ds = this.track.spacing
     const N = this.track.N
     // forward pass: limit how quickly speed can build out of corners
-    const accelRef = this.vehicle.tuning.engineAccel * 0.58
+    const accelRef = this.vehicle.tuning.engineAccel * 0.72
     const prof = base.map((v) => Math.min(v, this.vehicle.tuning.maxSpeed * 0.992))
     for (let pass = 0; pass < 2; pass++) {
       for (let i = 0; i < N; i++) {

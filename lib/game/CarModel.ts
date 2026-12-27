@@ -340,7 +340,7 @@ function mesh(geo: THREE.BufferGeometry, mat: THREE.Material, cast = true, recei
   return m
 }
 
-function box(w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number, cast = true) {
+function box(w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number, cast = false) {
   const m = mesh(new THREE.BoxGeometry(w, h, d), mat, cast)
   m.position.set(x, y, z)
   return m
@@ -349,7 +349,7 @@ function box(w: number, h: number, d: number, mat: THREE.Material, x: number, y:
 function tubeFromPoints(points: THREE.Vector3[], radius: number, mat: THREE.Material, seg = 16) {
   const curve = new THREE.CatmullRomCurve3(points)
   const geo = new THREE.TubeGeometry(curve, seg, radius, 7, false)
-  return mesh(geo, mat, true)
+  return mesh(geo, mat, false)
 }
 
 export function createCarVisual(config: DriverConfig, anisotropy = 4): CarVisual {
@@ -770,9 +770,9 @@ export function createCarVisual(config: DriverConfig, anisotropy = 4): CarVisual
 
       const tire = mesh(c.tire, tireMat, true)
       spin.add(tire)
-      const rim = mesh(c.rim, rimMat, true)
+      const rim = mesh(c.rim, rimMat, false)
       spin.add(rim)
-      const disc = mesh(c.disc, discMat, true)
+      const disc = mesh(c.disc, discMat, false)
       spin.add(disc)
       // dark inner shield so you never see straight through the wheel
       const shield = mesh(new THREE.CircleGeometry(0.232, 24), darkMatte, false)
@@ -782,7 +782,7 @@ export function createCarVisual(config: DriverConfig, anisotropy = 4): CarVisual
       spin.add(shield)
 
       // brake caliper stays fixed while the disc spins
-      const caliper = mesh(new THREE.BoxGeometry(0.062, 0.145, 0.095), caliperMat, true)
+      const caliper = mesh(new THREE.BoxGeometry(0.062, 0.145, 0.095), caliperMat, false)
       caliper.position.set(side * 0.138, 0.02, -0.095)
       caliper.rotation.x = 0.35
       wRoot.add(caliper)

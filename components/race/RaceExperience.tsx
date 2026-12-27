@@ -120,6 +120,7 @@ export function RaceExperience() {
           return
         }
         gameRef.current = game
+        ;(window as unknown as { __APEX__?: RaceGame }).__APEX__ = game
         game.setVolumes(volumesRef.current)
         game.setMuted(mutedRef.current)
         setMenuInfo(game.getMenuInfo())
@@ -268,7 +269,7 @@ export function RaceExperience() {
         />
       ) : null}
 
-      {inRace ? (
+      {inRace && !results && !paused ? (
         <Hud
           gameRef={gameRef}
           phase={phase}

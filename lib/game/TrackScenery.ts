@@ -145,11 +145,11 @@ export function buildTrackScenery(track: Track, scene: THREE.Scene, anisotropy: 
     map: asphalt.map,
     roughnessMap: asphalt.roughnessMap,
     normalMap: asphalt.normalMap,
-    normalScale: new THREE.Vector2(0.55, 0.55),
-    roughness: 0.96,
-    metalness: 0.04,
+    normalScale: new THREE.Vector2(0.4, 0.4),
+    roughness: 0.94,
+    metalness: 0.03,
     vertexColors: true,
-    envMapIntensity: 0.55,
+    envMapIntensity: 0.34,
   })
   const road = new THREE.Mesh(roadGeo, roadMat)
   road.receiveShadow = true
