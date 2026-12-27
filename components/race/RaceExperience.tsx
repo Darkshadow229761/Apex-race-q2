@@ -179,7 +179,7 @@ export function RaceExperience() {
     setPaused(next)
     gameRef.current?.setPaused(next)
     if (next) {
-      ;(['left', 'right', 'throttle', 'brake', 'handbrake'] as const).forEach((k) => gameRef.current?.setTouch(k, false))
+      ;(['left', 'right', 'throttle', 'brake', 'handbrake', 'nitro'] as const).forEach((k) => gameRef.current?.setTouch(k, false))
     }
   }, [])
 

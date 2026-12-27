@@ -45,7 +45,10 @@ interface FxAccumulator {
   dust: number
   launch: number
   exhaust: number
+  nitro: number
 }
+
+type TouchKey = 'left' | 'right' | 'throttle' | 'brake' | 'handbrake' | 'nitro'
 
 function circlePositions(v: Vehicle, out: THREE.Vector3[]) {
   const fx = Math.sin(v.yaw)
@@ -102,7 +105,7 @@ export class RaceGame {
   private running = true
 
   private keys = new Set<string>()
-  private touch = { left: false, right: false, throttle: false, brake: false, handbrake: false }
+  private touch: Record<TouchKey, boolean> = { left: false, right: false, throttle: false, brake: false, handbrake: false, nitro: false }
   private fxAcc: FxAccumulator[] = []
   private lastGear = new Map<string, number>()
   private lastWallFx = new Map<string, number>()
@@ -129,6 +132,9 @@ export class RaceGame {
   private sparkWhite = new THREE.Color(1.0, 0.9, 0.62)
   private flameOrange = new THREE.Color(1.0, 0.36, 0.07)
   private flameBlue = new THREE.Color(0.22, 0.42, 1.0)
+  private flameViolet = new THREE.Color(0.62, 0.24, 1.0)
+  private flameCyan = new THREE.Color(0.3, 0.72, 1.0)
+  private nitroWasActive = false
   private exhaustSmoke = new THREE.Color(0.2, 0.2, 0.21)
 
   private tmpA = new THREE.Vector3()
@@ -190,7 +196,7 @@ export class RaceGame {
     this.dust = new ParticleSystem(this.scene, 400, false, 1.25)
     this.sparks = new ParticleSystem(this.scene, 240, true, 0.75)
     this.debris = new ParticleSystem(this.scene, 180, false, 0.55)
-    this.flame = new ParticleSystem(this.scene, 96, true, 1.1)
+    this.flame = new ParticleSystem(this.scene, 420, true, 1.1)
     this.skid = new SkidMarks(this.scene, 1300)
 
     this.postfx = new PostFX(this.renderer, this.scene, this.rig.camera, this.qualityHigh)
@@ -223,6 +229,8 @@ export class RaceGame {
       brake: 0,
       steerInput: 0,
       handbrake: 0,
+      nitro: 1,
+      nitroActive: false,
       lap: 1,
       laps: this.setup.laps,
       completedLaps: 0,
@@ -339,7 +347,7 @@ export class RaceGame {
     this.lastGear.clear()
     this.lastWallFx.clear()
     this.keys.clear()
-    this.touch = { left: false, right: false, throttle: false, brake: false, handbrake: false }
+    this.touch = { left: false, right: false, throttle: false, brake: false, handbrake: false, nitro: false }
 
     this.applyTunings(setup.difficulty)
     this.placeOnGrid()
@@ -372,7 +380,7 @@ export class RaceGame {
     this.scenery.setStartLights(0)
     this.skid.clear()
     this.keys.clear()
-    this.touch = { left: false, right: false, throttle: false, brake: false, handbrake: false }
+    this.touch = { left: false, right: false, throttle: false, brake: false, handbrake: false, nitro: false }
     this.placeOnGrid()
     this.player.position = 7
     this.callbacks.onPhase('menu')
@@ -387,7 +395,7 @@ export class RaceGame {
     this.callbacks.onPause?.(paused)
     if (paused) {
       this.keys.clear()
-      this.touch = { left: false, right: false, throttle: false, brake: false, handbrake: false }
+      this.touch = { left: false, right: false, throttle: false, brake: false, handbrake: false, nitro: false }
     } else {
       this.lastFrameTime = performance.now()
     }
@@ -406,7 +414,7 @@ export class RaceGame {
     this.audio.setVolumes(v)
   }
 
-  setTouch(key: 'left' | 'right' | 'throttle' | 'brake' | 'handbrake', pressed: boolean) {
+  setTouch(key: TouchKey, pressed: boolean) {
     this.touch[key] = pressed
   }
 
@@ -473,7 +481,8 @@ export class RaceGame {
     this.order.forEach((v, i) => (v.position = i + 1))
     this.lastPlayerPosition = this.player.position
     this.lastOrderIds = this.order.map((v) => v.id)
-    this.fxAcc = this.vehicles.map(() => ({ smoke: 0, dust: 0, launch: 0, exhaust: 0 }))
+    this.fxAcc = this.vehicles.map(() => ({ smoke: 0, dust: 0, launch: 0, exhaust: 0, nitro: 0 }))
+    this.nitroWasActive = false
   }
 
   /* ================================================================ */
@@ -507,7 +516,7 @@ export class RaceGame {
 
   private onBlur = () => {
     this.keys.clear()
-    this.touch = { left: false, right: false, throttle: false, brake: false, handbrake: false }
+    this.touch = { left: false, right: false, throttle: false, brake: false, handbrake: false, nitro: false }
   }
 
   private onVisibility = () => {
@@ -527,10 +536,12 @@ export class RaceGame {
     const throttle = k.has('KeyW') || k.has('ArrowUp') || t.throttle ? 1 : 0
     const brake = k.has('KeyS') || k.has('ArrowDown') || t.brake ? 1 : 0
     const handbrake = k.has('Space') || t.handbrake ? 1 : 0
+    const nitro = k.has('ShiftLeft') || k.has('ShiftRight') || t.nitro
     this.player.input.throttle = throttle
     this.player.input.brake = brake
     this.player.input.steer = steer
     this.player.input.handbrake = this.phase === 'racing' ? handbrake : 0
+    this.player.nitroInput = nitro && this.phase === 'racing'
   }
 
   /* ================================================================ */
@@ -727,9 +738,13 @@ export class RaceGame {
     this.rig.update(dt, state, this.player, {
       speedNorm: clamp(Math.abs(this.player.vLong) / this.player.tuning.maxSpeed, 0, 1),
       showcase,
+      boost: this.player.nitroAmt,
     })
     this.env.update(dt, this.phaseTime, this.player.pos, this.rig.camera)
     this.updateParticles(dt)
+    this.postfx.setBoost(this.player.nitroAmt)
+    if (this.player.nitroActive && !this.nitroWasActive) this.audio.nitroBlast()
+    this.nitroWasActive = this.player.nitroActive
     this.updateAudio(dt)
     this.updateMapAndHud(dt)
   }
@@ -1186,6 +1201,36 @@ export class RaceGame {
       }
       this.lastGear.set(v.id, v.gear)
 
+      // nitro afterburner: twin violet jets with a cyan-hot core blasting out of the exhausts
+      if (v.nitroActive) {
+        acc.nitro += 230 * dt
+        while (acc.nitro >= 1) {
+          acc.nitro -= 1
+          const side = Math.random() < 0.5 ? -1 : 1
+          v.localToWorld(side * 0.24 + (Math.random() - 0.5) * 0.08, 0.42 + (Math.random() - 0.5) * 0.06, -2.5, this.tmpA)
+          const back = 5 + Math.random() * 4
+          const core = Math.random() < 0.38
+          this.flame.emit({
+            x: this.tmpA.x,
+            y: this.tmpA.y,
+            z: this.tmpA.z,
+            vx: v.vx * 0.9 - Math.sin(v.yaw) * back + (Math.random() - 0.5) * 1.5,
+            vy: 0.15 + Math.random() * 0.9,
+            vz: v.vz * 0.9 - Math.cos(v.yaw) * back + (Math.random() - 0.5) * 1.5,
+            size: (core ? 0.22 : 0.32) + Math.random() * 0.18,
+            growth: 2.8,
+            life: 0.11 + Math.random() * 0.15,
+            color: core ? this.flameCyan : this.flameViolet,
+            alpha: core ? 0.95 : 0.7,
+            gravity: 0.4,
+            drag: 2.4,
+            fadeIn: 0.02,
+          })
+        }
+      } else {
+        acc.nitro = 0
+      }
+
       // launch / idle exhaust haze for the player
       if (v.isPlayer && speed < 26 && v.input.throttle > 0.35) {
         acc.launch += dt * (v.burn * 34 + 5)
@@ -1315,6 +1360,8 @@ export class RaceGame {
     t.brake = p.input.brake
     t.steerInput = p.input.steer
     t.handbrake = p.handbrakeAmt
+    t.nitro = p.nitro
+    t.nitroActive = p.nitroActive
     t.lap = Math.min(laps, p.lap + 1)
     t.laps = laps
     t.completedLaps = p.lap
@@ -1408,6 +1455,8 @@ export class RaceGame {
         slip: this.player.slip,
         gear: this.player.gear,
         rpm: this.player.rpm,
+        nitro: this.player.nitro,
+        nitroActive: this.player.nitroActive,
       },
       cars: this.vehicles.map((v) => ({
         id: v.id,

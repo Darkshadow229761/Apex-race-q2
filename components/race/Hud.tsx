@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
-import { Camera, Pause, Volume2, VolumeX } from 'lucide-react'
+import { Camera, Pause, Volume2, VolumeX, Zap } from 'lucide-react'
 import { formatTime, clamp } from '@/lib/game/config'
 import type { RaceGame } from '@/lib/game/RaceGame'
 import type { MenuInfo, RaceEvent as RaceFeedEvent, RacePhase } from '@/lib/game/types'
@@ -47,6 +47,9 @@ export function Hud({ gameRef, phase, events, menuInfo, muted, isTouch, onToggle
   const wrongRef = useRef<HTMLDivElement>(null)
   const hintRef = useRef<HTMLDivElement>(null)
   const hintTextRef = useRef<HTMLSpanElement>(null)
+  const nitroWrapRef = useRef<HTMLDivElement>(null)
+  const nitroFillRef = useRef<HTMLDivElement>(null)
+  const nitroTextRef = useRef<HTMLSpanElement>(null)
 
   const mapPoints = menuInfo?.mapPoints ?? []
   const polyline = mapPoints.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ')
@@ -124,6 +127,23 @@ export function Hud({ gameRef, phase, events, menuInfo, muted, isTouch, onToggle
         lastFlag = flag
       }
       if (camRef.current) camRef.current.textContent = `CAM · ${t.cameraMode}`
+
+      // nitro meter
+      if (nitroFillRef.current) nitroFillRef.current.style.transform = `scaleX(${clamp(t.nitro, 0, 1).toFixed(3)})`
+      if (nitroWrapRef.current) {
+        nitroWrapRef.current.classList.toggle('is-boost', t.nitroActive)
+        nitroWrapRef.current.classList.toggle('is-low', !t.nitroActive && t.nitro < 0.22)
+      }
+      if (nitroTextRef.current) {
+        const nitroLabel = t.nitroActive
+          ? 'NITRO SHOCKWAVE'
+          : t.nitro < 0.22
+            ? 'RECHARGING'
+            : t.nitro >= 0.999
+              ? 'NITRO READY'
+              : 'CHARGING'
+        if (nitroTextRef.current.textContent !== nitroLabel) nitroTextRef.current.textContent = nitroLabel
+      }
 
       // big centre overlay: countdown numbers and GO
       const showCount = t.phase === 'countdown' && t.countdown > 0
@@ -302,6 +322,27 @@ export function Hud({ gameRef, phase, events, menuInfo, muted, isTouch, onToggle
             </div>
           </div>
         </div>
+      </div>
+
+      <div className="hud-nitro" ref={nitroWrapRef} aria-hidden="true">
+        <div className="hud-nitro__head">
+          <span className="hud-nitro__label">
+            <Zap size={11} fill="currentColor" />
+            Nitro
+          </span>
+          <span className="hud-nitro__state" ref={nitroTextRef}>
+            NITRO READY
+          </span>
+        </div>
+        <div className="hud-nitro__track">
+          <div className="hud-nitro__fill" ref={nitroFillRef} />
+          <div className="hud-nitro__gloss" />
+        </div>
+        {!isTouch ? (
+          <div className="hud-nitro__key">
+            Hold <kbd className="key">Shift</kbd>
+          </div>
+        ) : null}
       </div>
 
       <div className="hud-events" aria-live="polite">

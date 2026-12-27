@@ -90,11 +90,12 @@ export class CameraRig {
     dt: number,
     state: RigState,
     player: Vehicle,
-    opts: { countdownElapsed?: number; speedNorm?: number; time?: number; showcase?: boolean },
+    opts: { countdownElapsed?: number; speedNorm?: number; time?: number; showcase?: boolean; boost?: number },
   ) {
     this.time += dt
     const t = this.time
     const speedNorm = clamp(opts.speedNorm ?? Math.abs(player.vLong) / player.tuning.maxSpeed, 0, 1)
+    const boost = clamp(opts.boost ?? player.nitroAmt, 0, 1)
     const carPos = player.pos
     const carYaw = player.yaw
     const fx = Math.sin(carYaw)
@@ -175,7 +176,8 @@ export class CameraRig {
     const srz = -Math.sin(this.smoothYaw)
 
     // shake amount from surface, kerbs and speed
-    const rumble = (player.offTrack ? 1 : 0) * (0.028 + speedNorm * 0.07) + player.bump * 0.035 + speedNorm * speedNorm * 0.006
+    const rumble =
+      (player.offTrack ? 1 : 0) * (0.028 + speedNorm * 0.07) + player.bump * 0.035 + speedNorm * speedNorm * 0.006 + boost * 0.013
     this.shake.set(
       Math.sin(t * 41.7) * rumble + Math.sin(t * 73.1) * rumble * 0.4,
       Math.sin(t * 57.3 + 1.3) * rumble * 0.85,
@@ -186,8 +188,8 @@ export class CameraRig {
       const close = this.mode === 'CLOSE'
       const accelKick = clamp(player.longAccel / 14, -1, 1)
       const baseDist = close ? 5.0 : 6.9
-      const dist = baseDist + speedNorm * (close ? 1.8 : 2.9) - accelKick * 0.42
-      const height = (close ? 2.0 : 2.72) + speedNorm * 0.3
+      const dist = baseDist + speedNorm * (close ? 1.8 : 2.9) - accelKick * 0.42 + boost * 0.7
+      const height = (close ? 2.0 : 2.72) + speedNorm * 0.3 + boost * 0.26
       const lateralLean = -player.steer * (close ? 0.42 : 0.28) * (0.35 + speedNorm * 0.65)
 
       const desired = new THREE.Vector3(
@@ -216,10 +218,16 @@ export class CameraRig {
       this.camera.position.copy(renderPos)
       this.camera.up.set(0, 1, 0)
       this.camera.lookAt(this.lookAt)
-      const targetFov = (close ? 49 : 53) + speedNorm * (close ? 11 : 15) + Math.max(0, accelKick) * 2.4 + Math.min(0, accelKick) * -1.2
-      this.fov = lerp(this.fov, clamp(targetFov, 46, 78), 1 - Math.exp(-dt * 3.2))
+      const targetFov =
+        (close ? 49 : 53) +
+        speedNorm * (close ? 11 : 15) +
+        Math.max(0, accelKick) * 2.4 +
+        Math.min(0, accelKick) * -1.2 +
+        boost * 9
+      this.fov = lerp(this.fov, clamp(targetFov, 46, 88), 1 - Math.exp(-dt * (3.2 + boost * 3)))
       // subtle roll into the corner
-      const roll = -player.steer * speedNorm * (close ? 0.04 : 0.032) - clamp(player.vLat / 22, -1, 1) * 0.02
+      const roll =
+        -player.steer * speedNorm * (close ? 0.04 : 0.032) - clamp(player.vLat / 22, -1, 1) * 0.02 - boost * 0.008
       this.camera.rotateZ(roll)
       this.applyFov(dt)
     } else {
@@ -244,7 +252,7 @@ export class CameraRig {
       this.tempQ.setFromEuler(this.tempE)
       this.camera.quaternion.copy(player.visual.root.quaternion).multiply(this.tempQ)
       const baseFov = hood ? 58 : 62
-      this.fov = lerp(this.fov, baseFov + speedNorm * (hood ? 10 : 13), 1 - Math.exp(-dt * 3.5))
+      this.fov = lerp(this.fov, baseFov + speedNorm * (hood ? 10 : 13) + boost * 10, 1 - Math.exp(-dt * 3.5))
       this.applyFov(dt)
     }
     void UP

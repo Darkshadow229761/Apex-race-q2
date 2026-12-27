@@ -2455,3 +2455,209 @@ input[type='range']::-moz-range-thumb {
   color: var(--gold);
   font-weight: 700;
 }
+
+/* ================================================================ */
+/* Nitro boost                                                      */
+/* ================================================================ */
+
+:root {
+  --nitro-hot: #ff4fd8;
+  --nitro-mid: #9d5cff;
+  --nitro-cold: #41d3ff;
+}
+
+.hud-nitro {
+  position: absolute;
+  left: 50%;
+  top: calc(clamp(10px, 2vw, 24px) + 100px);
+  width: clamp(220px, 24vw, 340px);
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 14px 9px;
+  background: linear-gradient(180deg, rgba(9, 10, 13, 0.86), rgba(9, 10, 13, 0.58));
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transition:
+    border-color 0.18s ease,
+    box-shadow 0.25s ease;
+}
+
+.hud-nitro.is-boost {
+  border-color: rgba(255, 79, 216, 0.6);
+  box-shadow:
+    0 0 30px rgba(157, 92, 255, 0.5),
+    inset 0 0 18px rgba(157, 92, 255, 0.28);
+}
+
+.hud-nitro__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.hud-nitro__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.74rem;
+  color: var(--nitro-cold);
+}
+
+.hud-nitro.is-boost .hud-nitro__label {
+  color: var(--nitro-hot);
+  text-shadow: 0 0 12px rgba(255, 79, 216, 0.7);
+}
+
+.hud-nitro__state {
+  font-size: 0.64rem;
+  letter-spacing: 0.18em;
+  color: var(--muted);
+}
+
+.hud-nitro.is-boost .hud-nitro__state {
+  color: var(--fg);
+  text-shadow: 0 0 14px rgba(255, 79, 216, 0.85);
+}
+
+.hud-nitro.is-low .hud-nitro__state {
+  color: var(--gold);
+}
+
+.hud-nitro__track {
+  position: relative;
+  height: 12px;
+  overflow: hidden;
+  background:
+    repeating-linear-gradient(90deg, rgba(242, 239, 233, 0.2) 0 1px, transparent 1px 10%),
+    rgba(242, 239, 233, 0.09);
+  clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
+}
+
+.hud-nitro__fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  background: linear-gradient(90deg, var(--nitro-cold), var(--nitro-mid) 55%, var(--nitro-hot));
+  will-change: transform;
+}
+
+.hud-nitro.is-boost .hud-nitro__fill {
+  animation: nitro-pulse 0.28s ease-in-out infinite alternate;
+}
+
+.hud-nitro__gloss {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.3), transparent 48%);
+  pointer-events: none;
+}
+
+.hud-nitro.is-boost .hud-nitro__gloss::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 15%, rgba(255, 255, 255, 0.75) 50%, transparent 85%);
+  animation: nitro-sweep 0.52s linear infinite;
+}
+
+.hud-nitro__key {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 0.52rem;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+@keyframes nitro-pulse {
+  from {
+    filter: brightness(1) saturate(1);
+  }
+  to {
+    filter: brightness(1.45) saturate(1.25);
+  }
+}
+
+@keyframes nitro-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+/* keep the transient race feed clear of the nitro bar */
+.hud-events {
+  top: clamp(196px, 23vh, 222px);
+}
+
+.race-root--touch .hud-nitro {
+  top: 68px;
+  width: min(48vw, 236px);
+  gap: 4px;
+  padding: 5px 10px 7px;
+}
+
+.race-root--touch .hud-nitro__track {
+  height: 9px;
+}
+
+.race-root--touch .hud-nitro__label {
+  font-size: 0.64rem;
+}
+
+.race-root--touch .hud-nitro__state {
+  font-size: 0.54rem;
+}
+
+.race-root--touch .hud-events {
+  top: 150px;
+}
+
+@media (orientation: landscape) {
+  .race-root--touch .hud-nitro {
+    top: 62px;
+    width: 212px;
+  }
+
+  .race-root--touch .hud-events {
+    top: 140px;
+  }
+}
+
+@media (max-width: 560px) {
+  .hud-nitro {
+    width: min(64vw, 260px);
+  }
+}
+
+.touch-mini--nitro {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-color: rgba(157, 92, 255, 0.7);
+  color: var(--nitro-cold);
+}
+
+.touch-mini--nitro.is-down {
+  background: linear-gradient(120deg, var(--nitro-cold), var(--nitro-mid) 55%, var(--nitro-hot));
+  border-color: var(--nitro-hot);
+  color: var(--bg);
+  box-shadow: 0 0 22px rgba(157, 92, 255, 0.65);
+}

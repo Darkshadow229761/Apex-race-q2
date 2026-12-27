@@ -17,6 +17,8 @@ export interface Telemetry {
   brake: number
   steerInput: number
   handbrake: number
+  nitro: number
+  nitroActive: boolean
   lap: number
   laps: number
   completedLaps: number

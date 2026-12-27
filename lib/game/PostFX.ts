@@ -114,6 +114,7 @@ const GRADE_SHADER = {
     uShadowTint: { value: new THREE.Vector3(0.955, 0.99, 1.05) },
     uHighlightTint: { value: new THREE.Vector3(1.045, 1.0, 0.94) },
     uGrain: { value: 0.006 },
+    uBoost: { value: 0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -131,6 +132,7 @@ const GRADE_SHADER = {
     uniform vec3 uShadowTint;
     uniform vec3 uHighlightTint;
     uniform float uGrain;
+    uniform float uBoost;
     varying vec2 vUv;
 
     float hash(vec2 p) {
@@ -140,7 +142,7 @@ const GRADE_SHADER = {
       vec2 d = vUv - 0.5;
       float r2 = dot(d, d);
       // faint lens chromatic separation toward the frame edges
-      vec2 ca = d * r2 * 0.0032;
+      vec2 ca = d * r2 * (0.0032 + uBoost * 0.014);
       vec3 c;
       c.r = texture2D(tDiffuse, vUv + ca).r;
       c.g = texture2D(tDiffuse, vUv).g;
@@ -158,6 +160,19 @@ const GRADE_SHADER = {
       float vig = smoothstep(1.08, 0.28, length(d * vec2(1.0, 0.86)) * 1.32);
       c *= mix(uVignette, 1.0, vig);
 
+      // Nitro rush: radial light streaks fanning in from the edges, tinted violet-cyan.
+      // Angular terms use integer multipliers so the pattern wraps seamlessly at atan()'s seam.
+      if (uBoost > 0.002) {
+        float ang = atan(d.y, d.x);
+        float band = max(sin(ang * 42.0 + sin(ang * 5.0) * 1.6), 0.0);
+        float streak = pow(band, 28.0);
+        float travel = fract(ang * 0.159155 * 3.0 + uTime * 0.85 + r2 * 4.0);
+        streak *= 0.25 + 0.75 * smoothstep(0.08, 0.82, travel);
+        float reach = smoothstep(0.22, 0.7, length(d));
+        c += vec3(0.46, 0.66, 1.0) * streak * reach * uBoost * 0.5;
+        c += vec3(0.42, 0.18, 0.72) * reach * reach * uBoost * 0.16;
+      }
+
       float grain = hash(gl_FragCoord.xy + fract(uTime) * 97.0) - 0.5;
       c += grain * uGrain * (0.35 + 0.65 * (1.0 - clamp(l2 * 3.0, 0.0, 1.0)));
       gl_FragColor = vec4(max(c, vec3(0.0)), 1.0);
@@ -172,6 +187,7 @@ export class PostFX {
   private gradePass: ShaderPass
   private bloomPass: UnrealBloomPass
   private high: boolean
+  private boost = 0
   private width = 1
   private height = 1
 
@@ -247,10 +263,21 @@ export class PostFX {
   setHigh(high: boolean) {
     this.high = high
     this.ssaoPass.enabled = high
-    this.bloomPass.strength = high ? 0.12 : 0.08
+    this.bloomPass.strength = this.bloomStrength()
+  }
+
+  /** 0..1 nitro intensity: drives radial speed streaks, chromatic split and extra bloom. */
+  setBoost(boost: number) {
+    this.boost = boost
+  }
+
+  private bloomStrength() {
+    return (this.high ? 0.12 : 0.08) + this.boost * 0.5
   }
 
   render(dt: number, camera: THREE.PerspectiveCamera) {
+    this.gradePass.uniforms.uBoost.value = this.boost
+    this.bloomPass.strength = this.bloomStrength()
     const u = this.ssaoPass.uniforms
     u.tDepth.value = this.composer.readBuffer.depthTexture
     u.cameraNear.value = camera.near

@@ -451,6 +451,46 @@ export class RaceAudio {
     src.stop(now + 0.5)
   }
 
+  /** Nitro ignition: a hiss of compressed gas layered with a rising turbine whine. */
+  nitroBlast() {
+    const ctx = this.ctx
+    if (!ctx) return
+    const now = ctx.currentTime
+    const src = this.noiseSource()
+    const bp = ctx.createBiquadFilter()
+    bp.type = 'bandpass'
+    bp.Q.value = 0.9
+    bp.frequency.setValueAtTime(520, now)
+    bp.frequency.exponentialRampToValueAtTime(3400, now + 0.42)
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.0001, now)
+    g.gain.exponentialRampToValueAtTime(0.2, now + 0.05)
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.6)
+    src.connect(bp)
+    bp.connect(g)
+    g.connect(this.fxBus)
+    src.start(now)
+    src.stop(now + 0.7)
+
+    const osc = ctx.createOscillator()
+    osc.type = 'sawtooth'
+    osc.frequency.setValueAtTime(140, now)
+    osc.frequency.exponentialRampToValueAtTime(620, now + 0.5)
+    const lp = ctx.createBiquadFilter()
+    lp.type = 'lowpass'
+    lp.frequency.setValueAtTime(900, now)
+    lp.frequency.exponentialRampToValueAtTime(2600, now + 0.5)
+    const og = ctx.createGain()
+    og.gain.setValueAtTime(0.0001, now)
+    og.gain.exponentialRampToValueAtTime(0.12, now + 0.04)
+    og.gain.exponentialRampToValueAtTime(0.0001, now + 0.65)
+    osc.connect(lp)
+    lp.connect(og)
+    og.connect(this.fxBus)
+    osc.start(now)
+    osc.stop(now + 0.7)
+  }
+
   collision(intensity: number) {
     const ctx = this.ctx
     if (!ctx) return

@@ -112,6 +112,12 @@ export class Vehicle {
   laneOffset = 0
   drafting = 0
 
+  // nitro boost: capacity 0..1, drains while held and regenerates when released
+  nitro = 1
+  nitroInput = false
+  nitroActive = false
+  nitroAmt = 0
+
   constructor(config: DriverConfig, visual: CarVisual, isPlayer: boolean) {
     this.config = config
     this.visual = visual
@@ -166,6 +172,10 @@ export class Vehicle {
     this.lastWallImpact = 0
     this.laneOffset = 0
     this.drafting = 0
+    this.nitro = 1
+    this.nitroInput = false
+    this.nitroActive = false
+    this.nitroAmt = 0
     this.syncVisual(0, 0)
   }
 
@@ -223,6 +233,8 @@ export class Vehicle {
       this.latAccel = 0
       this.slip = 0
       this.lock = 0
+      this.nitroActive = false
+      this.nitroAmt = lerp(this.nitroAmt, 0, 1 - Math.exp(-dt * 6))
       // steering angle for the visuals and launch revs
       const maxSteerStatic = 0.55
       this.visual.setSteer(this.steer * maxSteerStatic)
@@ -252,12 +264,31 @@ export class Vehicle {
       (this.isPlayer ? 1.0 : 0.97)
     const steerAngle = this.steer * maxSteer
 
+    // --- nitro boost -------------------------------------------------------
+    // Capacity drains in ~3.4s of continuous burn and refills in ~11s.
+    const nitroOn = this.nitroInput && throttle > 0.05 && vLong0 > -1 && this.nitro > 0.01
+    this.nitroActive = nitroOn
+    if (nitroOn) this.nitro = Math.max(0, this.nitro - dt / 3.4)
+    else this.nitro = Math.min(1, this.nitro + dt * (this.nitroInput ? 0.03 : 0.088))
+    this.nitroAmt = lerp(this.nitroAmt, nitroOn ? 1 : 0, 1 - Math.exp(-dt * (nitroOn ? 8 : 3.6)))
+    const speedCap = this.tuning.maxSpeed * (nitroOn ? 1.14 : 1.03)
+
     // --- engine / brakes / drag -------------------------------------------
     const speedRatio = clamp(vLong0 / this.tuning.maxSpeed, 0, 1)
     const powerCurve = Math.max(0, 1 - speedRatio ** 3)
     const launchTraction = 1 - 0.24 * Math.exp(-Math.abs(vLong0) / 7.5)
     const offRoadTraction = this.offTrack ? 0.72 : 1
     let aLong = 0
+
+    if (nitroOn) {
+      const boostRatio = clamp(vLong0 / (this.tuning.maxSpeed * 1.14), 0, 1)
+      aLong +=
+        this.tuning.engineAccel *
+        1.2 *
+        Math.max(0.12, 1 - boostRatio ** 2.2) *
+        (0.55 + 0.45 * surfaceGrip) *
+        (this.offTrack ? 0.6 : 1)
+    }
 
     if (throttle > 0.001) {
       if (vLong0 < -0.4) {
@@ -290,8 +321,8 @@ export class Vehicle {
     } else if (surface.type === 'kerb' || surface.type === 'edge') {
       aLong -= 0.35 * clamp(vLong0 / 5, -1, 1)
     }
-    if (Math.abs(vLong0) > this.tuning.maxSpeed * 1.03) {
-      aLong -= Math.sign(vLong0) * 12 * (Math.abs(vLong0) - this.tuning.maxSpeed * 1.03)
+    if (Math.abs(vLong0) > speedCap) {
+      aLong -= Math.sign(vLong0) * 12 * (Math.abs(vLong0) - speedCap)
     }
 
     // --- yaw dynamics ------------------------------------------------------

@@ -183,6 +183,8 @@ export function MenuScreen({ info, initialSetup, muted, isTouch, onToggleMute, o
                   <kbd className="key">S</kbd>
                   <kbd className="key">D</kbd>
                   <kbd className="key">Space</kbd>
+                  <span>Nitro</span>
+                  <kbd className="key">Shift</kbd>
                   <span>Camera</span>
                   <kbd className="key">C</kbd>
                   <span>Reset</span>

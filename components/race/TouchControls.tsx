@@ -1,10 +1,10 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, RotateCcw } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, RotateCcw, Zap } from 'lucide-react'
 import type { RaceGame } from '@/lib/game/RaceGame'
 
-type TouchKey = 'left' | 'right' | 'throttle' | 'brake' | 'handbrake'
+type TouchKey = 'left' | 'right' | 'throttle' | 'brake' | 'handbrake' | 'nitro'
 
 interface TouchControlsProps {
   gameRef: React.RefObject<RaceGame | null>
@@ -16,6 +16,7 @@ const INITIAL: Record<TouchKey, boolean> = {
   throttle: false,
   brake: false,
   handbrake: false,
+  nitro: false,
 }
 
 export function TouchControls({ gameRef }: TouchControlsProps) {
@@ -80,6 +81,16 @@ export function TouchControls({ gameRef }: TouchControlsProps) {
 
       <div className="touch__pedals">
         <div className="touch__mini-row">
+          <button
+            type="button"
+            className={`touch-mini touch-mini--nitro${down.nitro ? ' is-down' : ''}`}
+            aria-label="Nitro boost"
+            aria-pressed={down.nitro}
+            {...bind('nitro')}
+          >
+            <Zap aria-hidden="true" size={13} fill="currentColor" />
+            Nitro
+          </button>
           <button
             type="button"
             className={`touch-mini${down.handbrake ? ' is-down' : ''}`}
