@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, RotateCcw, Zap } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, RotateCcw, Wrench, Zap } from 'lucide-react'
 import type { RaceGame } from '@/lib/game/RaceGame'
 
 type TouchKey = 'left' | 'right' | 'throttle' | 'brake' | 'handbrake' | 'nitro'
@@ -90,6 +90,19 @@ export function TouchControls({ gameRef }: TouchControlsProps) {
           >
             <Zap aria-hidden="true" size={13} fill="currentColor" />
             Nitro
+          </button>
+          <button
+            type="button"
+            className="touch-mini touch-mini--repair"
+            aria-label="Repair vehicle"
+            onPointerDown={(e) => {
+              e.preventDefault()
+              gameRef.current?.repairPlayer()
+            }}
+            onContextMenu={(e) => e.preventDefault()}
+          >
+            <Wrench aria-hidden="true" size={13} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 5 }} />
+            Repair
           </button>
           <button
             type="button"

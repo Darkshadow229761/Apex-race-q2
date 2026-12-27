@@ -1,6 +1,18 @@
 import type { CameraMode, Difficulty } from './config'
+import type { DamageMap } from './Damage'
 
 export type RacePhase = 'loading' | 'menu' | 'countdown' | 'racing' | 'finished'
+
+export interface DamageTelemetry {
+  zones: DamageMap
+  overall: number
+  repairing: boolean
+  repairProgress: number
+  /** Increments on every new impact so the HUD can flash without polling diffs. */
+  hitSeq: number
+  /** Normalised force of the most recent impact (0–1). */
+  hitStrength: number
+}
 
 export interface RaceSetup {
   difficulty: Difficulty
@@ -40,6 +52,7 @@ export interface Telemetry {
   topSpeed: number
   resetCooldown: number
   finalLap: boolean
+  damage: DamageTelemetry
   mapCars: { x: number; y: number; id: string; number: string; color: string; isPlayer: boolean; finished: boolean }[]
 }
 
@@ -86,7 +99,7 @@ export interface RaceResults {
   setup: RaceSetup
 }
 
-export type RaceEventKind = 'overtake' | 'lost' | 'fastest' | 'final-lap' | 'finish' | 'info' | 'reset'
+export type RaceEventKind = 'overtake' | 'lost' | 'fastest' | 'final-lap' | 'finish' | 'info' | 'reset' | 'crash' | 'repair'
 
 export interface RaceEvent {
   id: number

@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { ROAD_HALF, clamp, lerp, mod } from './config'
 import type { CarVisual } from './CarModel'
 import type { DriverConfig } from './config'
+import { VehicleDamage } from './Damage'
 import type { Track, TrackProjection } from './Track'
 
 export interface VehicleInput {
@@ -118,6 +119,10 @@ export class Vehicle {
   nitroActive = false
   nitroAmt = 0
 
+  // crash damage: fed by RaceGame collisions, feeds physics and visuals
+  readonly damage = new VehicleDamage()
+  private damageVisualVersion = -1
+
   constructor(config: DriverConfig, visual: CarVisual, isPlayer: boolean) {
     this.config = config
     this.visual = visual
@@ -176,7 +181,9 @@ export class Vehicle {
     this.nitroInput = false
     this.nitroActive = false
     this.nitroAmt = 0
+    this.damage.reset()
     this.syncVisual(0, 0)
+    this.syncDamageVisual()
   }
 
   resetToTrack(track: Track) {
@@ -202,7 +209,7 @@ export class Vehicle {
   lateralLimit(surfaceGrip: number) {
     const vRatio = clamp(Math.abs(this.vLong) / this.tuning.maxSpeed, 0, 1)
     const downforce = 1 + 0.32 * vRatio * vRatio
-    return 1.52 * 9.81 * this.tuning.gripScale * surfaceGrip * downforce
+    return 1.52 * 9.81 * this.tuning.gripScale * this.damage.gripFactor * surfaceGrip * downforce
   }
 
   step(dt: number, track: Track, frozen: boolean): StepResult {
@@ -258,11 +265,19 @@ export class Vehicle {
     this.surface = surface.type
     this.offTrack = surface.type === 'gravel' || surface.type === 'grass'
 
+    // --- crash damage: worn engine, bent steering, tired suspension --------
+    const dmg = this.damage
+    const engineFactor = dmg.engineFactor
+    const steerFactor = dmg.steerFactor
+
     // --- steering geometry ------------------------------------------------
     const maxSteer =
       lerp(0.56, 0.075, clamp(Math.abs(vLong0) / this.tuning.maxSpeed, 0, 1) ** 0.72) *
-      (this.isPlayer ? 1.0 : 0.97)
-    const steerAngle = this.steer * maxSteer
+      (this.isPlayer ? 1.0 : 0.97) *
+      steerFactor
+    // a bent rack pulls to one side, worse the harder the car has been hit
+    const steerPull = (dmg.zones.steering / 100) * 0.055 * (this.gridSlot % 2 === 0 ? 1 : -1)
+    const steerAngle = this.steer * maxSteer + steerPull
 
     // --- nitro boost -------------------------------------------------------
     // Capacity drains in ~3.4s of continuous burn and refills in ~11s.
@@ -271,7 +286,7 @@ export class Vehicle {
     if (nitroOn) this.nitro = Math.max(0, this.nitro - dt / 3.4)
     else this.nitro = Math.min(1, this.nitro + dt * (this.nitroInput ? 0.03 : 0.088))
     this.nitroAmt = lerp(this.nitroAmt, nitroOn ? 1 : 0, 1 - Math.exp(-dt * (nitroOn ? 8 : 3.6)))
-    const speedCap = this.tuning.maxSpeed * (nitroOn ? 1.14 : 1.03)
+    const speedCap = this.tuning.maxSpeed * (nitroOn ? 1.14 : 1.03) * dmg.topSpeedFactor
 
     // --- engine / brakes / drag -------------------------------------------
     const speedRatio = clamp(vLong0 / this.tuning.maxSpeed, 0, 1)
@@ -284,6 +299,7 @@ export class Vehicle {
       const boostRatio = clamp(vLong0 / (this.tuning.maxSpeed * 1.14), 0, 1)
       aLong +=
         this.tuning.engineAccel *
+        engineFactor *
         1.2 *
         Math.max(0.12, 1 - boostRatio ** 2.2) *
         (0.55 + 0.45 * surfaceGrip) *
@@ -296,6 +312,7 @@ export class Vehicle {
       } else {
         aLong +=
           this.tuning.engineAccel *
+          engineFactor *
           throttle *
           powerCurve *
           launchTraction *
@@ -305,7 +322,7 @@ export class Vehicle {
     }
     if (brake > 0.001) {
       if (vLong0 > 0.4) {
-        aLong -= 25 * this.tuning.brakeScale * brake * surfaceGrip
+        aLong -= 25 * this.tuning.brakeScale * brake * surfaceGrip * (1 - 0.18 * (dmg.zones.tires / 100))
       } else if (vLong0 > -this.tuning.reverseMax) {
         aLong -= 6.4 * brake * (1 - clamp(-vLong0 / this.tuning.reverseMax, 0, 1)) * (0.5 + 0.5 * surfaceGrip)
       }
@@ -337,7 +354,7 @@ export class Vehicle {
     }
     const maxYaw = speedAbs > 0.35 ? latLimit / Math.max(speedAbs, 2.5) : 0
     const targetYawRate = clamp(rawYaw, -maxYaw, maxYaw)
-    const yawResponse = (handbrakeSlide ? 6.5 : 10.5) * (this.offTrack ? 0.8 : 1)
+    const yawResponse = (handbrakeSlide ? 6.5 : 10.5) * (this.offTrack ? 0.8 : 1) * (0.6 + 0.4 * steerFactor)
     this.yawRate += (targetYawRate - this.yawRate) * (1 - Math.exp(-dt * yawResponse))
     this.yawRate *= Math.exp(-dt * (handbrakeSlide ? 0.5 : 0.85))
     this.yaw += this.yawRate * dt
@@ -462,6 +479,7 @@ export class Vehicle {
     this.visual.setSteer(steerAngle * 1.05)
     this.visual.setBrake(brake)
     this.syncVisual(dt, throttle)
+    this.syncDamageVisual()
 
     return { wallImpact: this.lastWallImpact, wallSide: this.lastWallSide }
   }
@@ -498,10 +516,18 @@ export class Vehicle {
     const k = dt > 0 ? 1 - Math.exp(-dt * 9) : 1
     v.lean.rotation.z = lerp(v.lean.rotation.z, rollTarget, k)
     v.lean.rotation.x = lerp(v.lean.rotation.x, pitchTarget, k)
-    // suspension jiggle over kerbs / off-road
-    const jiggle = this.bump * 0.012 * Math.sin(performance.now() * 0.03)
+    // suspension jiggle over kerbs / off-road, amplified by crash-damaged suspension
+    const wornSusp = (this.damage.zones.suspension / 100) * clamp(Math.abs(this.vLong) / 34, 0, 1)
+    const jiggle =
+      (this.bump * 0.012 + wornSusp * 0.02) * Math.sin(performance.now() * 0.03 + this.gridSlot * 1.7)
     v.lean.position.y = jiggle
-    v.lean.position.x = -this.latAccel * 0.0007
+    v.lean.position.x = -this.latAccel * 0.0007 + wornSusp * 0.008 * Math.sin(performance.now() * 0.019 + this.gridSlot)
+  }
+
+  private syncDamageVisual() {
+    if (this.damage.version === this.damageVisualVersion) return
+    this.damageVisualVersion = this.damage.version
+    this.visual.setDamage(this.damage.toVisual())
   }
 
   get kmh() {

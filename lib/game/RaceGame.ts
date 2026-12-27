@@ -15,6 +15,7 @@ import {
   type CameraMode,
   type DriverConfig,
 } from './config'
+import { DAMAGE_LABELS, DAMAGE_ZONES, damageLevel, type DamageMap, type DamageZone } from './Damage'
 import { Environment } from './Environment'
 import { ParticleSystem, type EmitOptions } from './Particles'
 import { PostFX } from './PostFX'
@@ -38,6 +39,8 @@ import type { AudioState } from './Audio'
 
 const FIXED_DT = 1 / 120
 const COUNTDOWN_DURATION = 4.4
+/** Instant repair window, in seconds. */
+const REPAIR_DURATION = 0.57
 const AUTO_DRIVER_TUNING = { engineAccel: 14.25, maxSpeed: 87, maxKmh: 313, gripScale: 1.0, brakeScale: 1.0, steerRate: 4.5, reverseMax: 11 }
 
 interface FxAccumulator {
@@ -46,6 +49,7 @@ interface FxAccumulator {
   launch: number
   exhaust: number
   nitro: number
+  engineSmoke: number
 }
 
 type TouchKey = 'left' | 'right' | 'throttle' | 'brake' | 'handbrake' | 'nitro'
@@ -112,6 +116,12 @@ export class RaceGame {
   private collisionCooldown = 0
   private debugAi: AIDriver | null = null
 
+  private repairTimer = 0
+  private repairFrom: DamageMap | null = null
+  private damageHitSeq = 0
+  private damageHitStrength = 0
+  private lastCrashEventAt = -10
+
   private qualityHigh: boolean
   private pixelRatio = 1
   private resizeW = 1
@@ -136,6 +146,7 @@ export class RaceGame {
   private flameCyan = new THREE.Color(0.3, 0.72, 1.0)
   private nitroWasActive = false
   private exhaustSmoke = new THREE.Color(0.2, 0.2, 0.21)
+  private damageSmoke = new THREE.Color(0.055, 0.055, 0.065)
 
   private tmpA = new THREE.Vector3()
   private tmpB = new THREE.Vector3()
@@ -252,6 +263,14 @@ export class RaceGame {
       topSpeed: 0,
       resetCooldown: 0,
       finalLap: false,
+      damage: {
+        zones: { ...this.player.damage.zones },
+        overall: 0,
+        repairing: false,
+        repairProgress: 0,
+        hitSeq: 0,
+        hitStrength: 0,
+      },
       mapCars: this.vehicles.map((v) => ({
         x: 0,
         y: 0,
@@ -344,6 +363,10 @@ export class RaceGame {
     this.lastLightStage = -1
     this.lastCountNumber = 0
     this.collisionCooldown = 0
+    this.repairFrom = null
+    this.repairTimer = 0
+    this.damageHitStrength = 0
+    this.lastCrashEventAt = -10
     this.lastGear.clear()
     this.lastWallFx.clear()
     this.keys.clear()
@@ -481,8 +504,17 @@ export class RaceGame {
     this.order.forEach((v, i) => (v.position = i + 1))
     this.lastPlayerPosition = this.player.position
     this.lastOrderIds = this.order.map((v) => v.id)
-    this.fxAcc = this.vehicles.map(() => ({ smoke: 0, dust: 0, launch: 0, exhaust: 0, nitro: 0 }))
+    this.fxAcc = this.vehicles.map(() => ({ smoke: 0, dust: 0, launch: 0, exhaust: 0, nitro: 0, engineSmoke: 0 }))
     this.nitroWasActive = false
+    // grid placement is called from the constructor before telemetry exists
+    const t = this.telemetry as Telemetry | undefined
+    if (t) {
+      t.damage.overall = 0
+      t.damage.repairing = false
+      t.damage.repairProgress = 0
+      t.damage.hitStrength = 0
+      for (const zone of DAMAGE_ZONES) t.damage.zones[zone] = 0
+    }
   }
 
   /* ================================================================ */
@@ -501,7 +533,19 @@ export class RaceGame {
     this.keys.add(e.code)
     if (this.paused) return
     if (e.code === 'KeyC') this.cycleCamera()
-    if (e.code === 'KeyR' && this.phase === 'racing') this.resetPlayer()
+    if (e.code === 'KeyR' && this.phase === 'racing') this.repairPlayer()
+    if (e.code === 'KeyT' && this.phase === 'racing') this.resetPlayer()
+  }
+
+  /** Instant repair: restores every component over 0.57s with animated progress. */
+  repairPlayer(): boolean {
+    if (this.phase !== 'racing' || this.paused) return false
+    if (this.repairFrom) return false
+    if (this.player.damage.overall < 0.5) return false
+    this.repairFrom = { ...this.player.damage.zones }
+    this.repairTimer = 0
+    this.audio.repair()
+    return true
   }
 
   resetPlayer() {
@@ -720,7 +764,10 @@ export class RaceGame {
         if (res.wallImpact > 2.6) this.onWallImpact(v, res)
       }
       this.resolveCarCollisions()
-      if (this.phase === 'racing') this.processLapLogic()
+      if (this.phase === 'racing') {
+        this.updateRepair(step)
+        this.processLapLogic()
+      }
       this.accumulator -= step
       steps++
       if (this.finishPending) break
@@ -747,6 +794,22 @@ export class RaceGame {
     this.nitroWasActive = this.player.nitroActive
     this.updateAudio(dt)
     this.updateMapAndHud(dt)
+  }
+
+  private updateRepair(dt: number) {
+    if (!this.repairFrom) return
+    this.repairTimer += dt
+    const progress = clamp(this.repairTimer / REPAIR_DURATION, 0, 1)
+    if (progress >= 1) {
+      this.player.damage.reset()
+      this.repairFrom = null
+      this.repairTimer = 0
+      this.emitEvent('repair', 'VEHICLE REPAIRED', 'All systems nominal', 'good')
+      this.audio.chime([659.25, 987.77], 0.06, 0.1)
+      return
+    }
+    const healed = progress * progress * (3 - 2 * progress)
+    this.player.damage.setScaled(this.repairFrom, 1 - healed)
   }
 
   private finishedAutopilot(step: number) {
@@ -851,6 +914,8 @@ export class RaceGame {
     this.phase = 'finished'
     this.phaseTime = 0
     this.resultsShown = false
+    this.repairFrom = null
+    this.repairTimer = 0
     this.results = this.computeResults(order)
     this.audio.finishFanfare()
     const pos = this.results.playerPosition
@@ -1002,7 +1067,78 @@ export class RaceGame {
     }
   }
 
+  /** Applies component damage, flashes the HUD and surfaces heavy hits in the race feed. */
+  private applyVehicleDamage(v: Vehicle, parts: Partial<DamageMap>, force: number) {
+    const beforeOverall = v.damage.overall
+    const beforeLevel = damageLevel(beforeOverall)
+    const res = v.damage.apply(parts)
+    if (res.added <= 0.02 || !v.isPlayer) return
+
+    this.damageHitSeq++
+    this.damageHitStrength = clamp(force / 14, 0.15, 1)
+
+    const afterLevel = damageLevel(v.damage.overall)
+    const crossed = afterLevel > beforeLevel
+    if (!crossed && res.added < 6) return
+    const now = this.aiClock
+    if (now - this.lastCrashEventAt < 2.4) return
+    this.lastCrashEventAt = now
+    const title =
+      afterLevel === 3 && beforeLevel < 3
+        ? 'VEHICLE CRITICAL'
+        : afterLevel === 2 && beforeLevel < 2
+          ? 'HEAVY DAMAGE'
+          : crossed
+            ? 'DAMAGE WORSENING'
+            : 'HEAVY IMPACT'
+    const part = res.worst ? DAMAGE_LABELS[res.worst] : 'Chassis'
+    this.emitEvent('crash', title, `${part} · +${Math.round(res.added)}% damage`, 'bad')
+  }
+
+  /** Maps a contact point on the car to the panels that take the hit. */
+  private collisionDamageParts(v: Vehicle, cx: number, cz: number, force: number): Partial<DamageMap> {
+    const dx = cx - v.pos.x
+    const dz = cz - v.pos.z
+    const c = Math.cos(v.yaw)
+    const s = Math.sin(v.yaw)
+    const lx = dx * c - dz * s
+    const lz = dx * s + dz * c
+    if (Math.abs(lz) >= Math.abs(lx) * 1.1) {
+      if (lz >= 0) {
+        return {
+          frontBumper: Math.min(28, force * 1.85),
+          engine: Math.min(14, force * 0.6),
+          steering: Math.min(11, force * 0.34),
+          suspension: Math.min(11, force * 0.32),
+          windshield: Math.min(9, force * 0.26),
+          tires: Math.min(5, force * 0.08),
+        }
+      }
+      return {
+        rearBumper: Math.min(28, force * 1.7),
+        transmission: Math.min(14, force * 0.55),
+        engine: Math.min(8, force * 0.18),
+        suspension: Math.min(10, force * 0.26),
+        tires: Math.min(6, force * 0.1),
+      }
+    }
+    const sideZone: DamageZone = lx >= 0 ? 'rightPanel' : 'leftPanel'
+    const endZone: DamageZone = lz >= 0 ? 'frontBumper' : 'rearBumper'
+    return {
+      [sideZone]: Math.min(26, force * 1.6),
+      suspension: Math.min(12, force * 0.42),
+      tires: Math.min(12, force * 0.34),
+      steering: force > 8 ? Math.min(9, force * 0.16) : 0,
+      [endZone]: Math.min(12, force * 0.35),
+    }
+  }
+
   private onCarImpact(a: Vehicle, b: Vehicle, approach: number, cx: number, cz: number) {
+    const force = Math.max(0, approach - 2.4) * 0.9
+    if (force > 0.3) {
+      this.applyVehicleDamage(a, this.collisionDamageParts(a, cx, cz, force), force)
+      this.applyVehicleDamage(b, this.collisionDamageParts(b, cx, cz, force), force)
+    }
     const cy = Math.max(a.pos.y, b.pos.y) + 0.52
     const count = Math.round(clamp(approach * 0.9, 3, 14))
     for (let k = 0; k < count; k++) {
@@ -1049,6 +1185,46 @@ export class RaceGame {
     const px = center.x + this.track.rx[pt.index] * side * (wall - 0.06)
     const pz = center.z + this.track.rz[pt.index] * side * (wall - 0.06)
     const py = center.y + 0.55
+
+    const force = Math.max(0, res.wallImpact - 2.0)
+    if (force > 0.2) {
+      const speed = Math.max(1, Math.hypot(v.vx, v.vz))
+      const forwardBias = v.vLong / speed
+      const rightDot = rx * Math.cos(v.yaw) - rz * Math.sin(v.yaw)
+      const wallZone: DamageZone = rightDot * side > 0 ? 'rightPanel' : 'leftPanel'
+      let parts: Partial<DamageMap>
+      if (forwardBias > 0.42) {
+        // nose-first into the barrier
+        parts = {
+          frontBumper: Math.min(44, force * 2.2),
+          engine: Math.min(24, force * 0.8),
+          steering: Math.min(16, force * 0.42),
+          suspension: Math.min(16, force * 0.42),
+          windshield: Math.min(12, force * 0.32),
+          tires: Math.min(6, force * 0.1),
+        }
+      } else if (forwardBias < -0.42) {
+        // reversing into the barrier
+        parts = {
+          rearBumper: Math.min(42, force * 2.05),
+          transmission: Math.min(22, force * 0.7),
+          engine: Math.min(10, force * 0.2),
+          suspension: Math.min(14, force * 0.34),
+          tires: Math.min(8, force * 0.16),
+        }
+      } else {
+        // sideways scrape along the wall
+        parts = {
+          [wallZone]: Math.min(36, force * 1.8),
+          suspension: Math.min(15, force * 0.46),
+          tires: Math.min(14, force * 0.38),
+          steering: force > 6 ? Math.min(11, force * 0.2) : 0,
+          [forwardBias > 0 ? 'frontBumper' : 'rearBumper']: Math.min(16, force * 0.48),
+        }
+      }
+      this.applyVehicleDamage(v, parts, force)
+    }
+
     const count = Math.round(clamp(res.wallImpact * 1.1, 4, 18))
     for (let k = 0; k < count; k++) {
       this.sparks.emit({
@@ -1231,6 +1407,34 @@ export class RaceGame {
         acc.nitro = 0
       }
 
+      // cooked engine: dark smoke pours out of the bonnet once it is badly damaged
+      const engineWear = v.damage.zones.engine / 100
+      if (engineWear > 0.28 && (speed > 2 || v.input.throttle > 0.3 || v.nitroActive)) {
+        acc.engineSmoke += (engineWear - 0.24) * 52 * dt
+        while (acc.engineSmoke >= 1) {
+          acc.engineSmoke -= 1
+          v.localToWorld((Math.random() - 0.5) * 0.55, 0.9, 0.78 + Math.random() * 0.4, this.tmpA)
+          this.smoke.emit({
+            x: this.tmpA.x,
+            y: this.tmpA.y,
+            z: this.tmpA.z,
+            vx: v.vx * 0.32 - Math.sin(v.yaw) * (1.8 + Math.random() * 1.6) + (Math.random() - 0.5) * 0.9,
+            vy: 0.65 + Math.random() * 0.95,
+            vz: v.vz * 0.32 - Math.cos(v.yaw) * (1.8 + Math.random() * 1.6) + (Math.random() - 0.5) * 0.9,
+            size: 0.24 + Math.random() * 0.18,
+            growth: 2.7 + Math.random() * 0.8,
+            life: 0.65 + Math.random() * 0.55,
+            color: this.damageSmoke,
+            alpha: 0.24 + engineWear * 0.24,
+            gravity: 0.55,
+            drag: 1.5,
+            fadeIn: 0.14,
+          })
+        }
+      } else {
+        acc.engineSmoke = 0
+      }
+
       // launch / idle exhaust haze for the player
       if (v.isPlayer && speed < 26 && v.input.throttle > 0.35) {
         acc.launch += dt * (v.burn * 34 + 5)
@@ -1378,6 +1582,12 @@ export class RaceGame {
     t.wrongWay = this.phase === 'racing' && p.wrongWayTimer > 1.0
     t.topSpeed = p.topSpeed
     t.resetCooldown = p.resetCooldown
+    t.damage.overall = p.damage.overall
+    t.damage.repairing = this.repairFrom != null
+    t.damage.repairProgress = this.repairFrom ? clamp(this.repairTimer / REPAIR_DURATION, 0, 1) : 0
+    t.damage.hitSeq = this.damageHitSeq
+    t.damage.hitStrength = this.damageHitStrength
+    for (const zone of DAMAGE_ZONES) t.damage.zones[zone] = p.damage.zones[zone]
     t.finalLap = this.phase === 'racing' && p.lap === laps - 1
     t.goFlash = this.phase === 'racing' && this.raceTime < 0.95
     t.countdown = this.phase === 'countdown' ? (this.phaseTime < 1.65 ? 3 : this.phaseTime < 2.75 ? 2 : this.phaseTime < 3.85 ? 1 : 0) : 0
@@ -1457,6 +1667,10 @@ export class RaceGame {
         rpm: this.player.rpm,
         nitro: this.player.nitro,
         nitroActive: this.player.nitroActive,
+        damage: { ...this.player.damage.zones },
+        damageOverall: this.player.damage.overall,
+        repairing: this.repairFrom != null,
+        repairProgress: this.repairFrom ? clamp(this.repairTimer / REPAIR_DURATION, 0, 1) : 0,
       },
       cars: this.vehicles.map((v) => ({
         id: v.id,

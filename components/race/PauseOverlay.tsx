@@ -94,7 +94,10 @@ export function PauseOverlay({ setup, volumes, onResume, onRestart, onQuit, onVo
               <kbd className="key">C</kbd> Camera
             </div>
             <div>
-              <kbd className="key">R</kbd> Reset to track
+              <kbd className="key">R</kbd> Repair vehicle
+            </div>
+            <div>
+              <kbd className="key">T</kbd> Reset to track
             </div>
             <div>
               <kbd className="key">Esc</kbd> Pause

@@ -5,6 +5,7 @@ import { Camera, Pause, Volume2, VolumeX, Zap } from 'lucide-react'
 import { formatTime, clamp } from '@/lib/game/config'
 import type { RaceGame } from '@/lib/game/RaceGame'
 import type { MenuInfo, RaceEvent as RaceFeedEvent, RacePhase } from '@/lib/game/types'
+import { DamageHud } from './DamageHud'
 
 interface HudProps {
   gameRef: React.RefObject<RaceGame | null>
@@ -388,9 +389,11 @@ export function Hud({ gameRef, phase, events, menuInfo, muted, isTouch, onToggle
       </div>
 
       <div className="hud-hint" ref={hintRef}>
-        {!isTouch ? <kbd className="key">R</kbd> : null}
+        {!isTouch ? <kbd className="key">T</kbd> : null}
         <span ref={hintTextRef}>Reset to track</span>
       </div>
+
+      <DamageHud gameRef={gameRef} />
 
       <div className="cut hud-speed" aria-hidden="true">
         <div className="cut__in hud-speed__in">

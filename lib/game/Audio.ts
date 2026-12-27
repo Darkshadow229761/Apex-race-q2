@@ -525,6 +525,79 @@ export class RaceAudio {
     src.stop(now + 0.24)
   }
 
+  /** Instant repair: pneumatic ratchet bursts for 0.57s, a latch clunk, then a confirmation chirp. */
+  repair() {
+    const ctx = this.ctx
+    if (!ctx) return
+    const now = ctx.currentTime
+    const bursts = 7
+    for (let i = 0; i < bursts; i++) {
+      const t0 = now + i * 0.07
+      const src = this.noiseSource()
+      const bp = ctx.createBiquadFilter()
+      bp.type = 'bandpass'
+      bp.Q.value = 5.5
+      bp.frequency.setValueAtTime(1550 + (i % 3) * 240, t0)
+      bp.frequency.exponentialRampToValueAtTime(2300 + (i % 2) * 260, t0 + 0.036)
+      const g = ctx.createGain()
+      g.gain.setValueAtTime(0.0001, t0)
+      g.gain.exponentialRampToValueAtTime(0.17, t0 + 0.006)
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.052)
+      src.connect(bp)
+      bp.connect(g)
+      g.connect(this.fxBus)
+      src.start(t0, Math.random() * 0.5)
+      src.stop(t0 + 0.065)
+    }
+
+    // low servo whirr underneath the ratchet
+    const servo = ctx.createOscillator()
+    servo.type = 'sawtooth'
+    servo.frequency.setValueAtTime(110, now)
+    servo.frequency.exponentialRampToValueAtTime(280, now + 0.5)
+    const servoFilter = ctx.createBiquadFilter()
+    servoFilter.type = 'lowpass'
+    servoFilter.frequency.setValueAtTime(700, now)
+    servoFilter.frequency.exponentialRampToValueAtTime(1500, now + 0.5)
+    const servoGain = ctx.createGain()
+    servoGain.gain.setValueAtTime(0.0001, now)
+    servoGain.gain.exponentialRampToValueAtTime(0.055, now + 0.05)
+    servoGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.56)
+    servo.connect(servoFilter)
+    servoFilter.connect(servoGain)
+    servoGain.connect(this.fxBus)
+    servo.start(now)
+    servo.stop(now + 0.6)
+
+    // final latch clunk at 0.57s
+    const done = now + 0.57
+    const clunk = ctx.createOscillator()
+    clunk.type = 'triangle'
+    clunk.frequency.setValueAtTime(150, done)
+    clunk.frequency.exponentialRampToValueAtTime(68, done + 0.09)
+    const clunkGain = ctx.createGain()
+    clunkGain.gain.setValueAtTime(0.0001, done)
+    clunkGain.gain.exponentialRampToValueAtTime(0.24, done + 0.008)
+    clunkGain.gain.exponentialRampToValueAtTime(0.0001, done + 0.14)
+    clunk.connect(clunkGain)
+    clunkGain.connect(this.fxBus)
+    clunk.start(done)
+    clunk.stop(done + 0.16)
+
+    const ping = ctx.createOscillator()
+    ping.type = 'triangle'
+    ping.frequency.setValueAtTime(784, done + 0.02)
+    ping.frequency.setValueAtTime(1174.66, done + 0.09)
+    const pingGain = ctx.createGain()
+    pingGain.gain.setValueAtTime(0.0001, done + 0.02)
+    pingGain.gain.exponentialRampToValueAtTime(0.11, done + 0.04)
+    pingGain.gain.exponentialRampToValueAtTime(0.0001, done + 0.22)
+    ping.connect(pingGain)
+    pingGain.connect(this.fxBus)
+    ping.start(done + 0.02)
+    ping.stop(done + 0.26)
+  }
+
   finishFanfare() {
     this.chime([392, 523.25, 659.25, 783.99], 0.13, 0.14)
   }

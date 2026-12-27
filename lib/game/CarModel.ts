@@ -1,7 +1,10 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { DriverConfig } from './config'
+import type { CarDamageVisual } from './Damage'
 import { makeCarbonTexture, makeNumberTexture } from './textures'
+
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
 
 /* ------------------------------------------------------------------ */
 /* Shared geometry                                                     */
@@ -331,6 +334,7 @@ export interface CarVisual {
   setSteer: (steerRad: number) => void
   setBrake: (amount: number) => void
   spinWheels: (deltaDistance: number, lock: number) => void
+  setDamage: (damage: CarDamageVisual) => void
 }
 
 function mesh(geo: THREE.BufferGeometry, mat: THREE.Material, cast = true, receive = false) {
@@ -442,6 +446,76 @@ export function createCarVisual(config: DriverConfig, anisotropy = 4): CarVisual
     roughness: 0.28,
     metalness: 0.15,
   })
+
+  /* ---------- crash damage references ---------- */
+  const paintBase = new THREE.Color(livery.primary)
+  const stripeBase = new THREE.Color(livery.stripeColor)
+  const accentBase = new THREE.Color(livery.accent)
+  const glassBase = new THREE.Color(0x070d14)
+  const headBase = new THREE.Color(0xfff6e6)
+  const scuffColor = new THREE.Color(0x26221f)
+  const scrubbedColor = new THREE.Color(0x8a9096)
+
+  const crackMat = new THREE.MeshBasicMaterial({
+    color: 0xd6e8ff,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  })
+  const crackGroup = new THREE.Group()
+  crackGroup.visible = false
+  const windY = (x: number, z: number) => {
+    const [hw, top, bottom] = sampleStation(CANOPY_STATIONS, z)
+    const cy = (top + bottom) / 2
+    const ry = (top - bottom) / 2
+    const u = Math.min(1, Math.abs(x) / hw)
+    return cy + ry * Math.pow(Math.max(0, 1 - Math.pow(u, 2.9)), 1 / 2.9) + 0.014
+  }
+  const addCrack = (path: [number, number][]) => {
+    const curve = new THREE.CatmullRomCurve3(path.map(([x, z]) => new THREE.Vector3(x, windY(x, z), z)))
+    const crack = mesh(new THREE.TubeGeometry(curve, 12, 0.0055, 3, false), crackMat, false)
+    crack.renderOrder = 5
+    crackGroup.add(crack)
+  }
+  addCrack([
+    [0.06, 0.74],
+    [0.16, 0.65],
+    [0.29, 0.59],
+    [0.35, 0.51],
+  ])
+  addCrack([
+    [0.06, 0.74],
+    [-0.03, 0.83],
+    [-0.19, 0.9],
+    [-0.28, 0.98],
+  ])
+  addCrack([
+    [0.06, 0.74],
+    [0.18, 0.83],
+    [0.32, 0.94],
+  ])
+  addCrack([
+    [0.06, 0.74],
+    [-0.02, 0.66],
+    [-0.15, 0.59],
+  ])
+  addCrack([
+    [0.06, 0.74],
+    [-0.12, 0.77],
+    [-0.22, 0.72],
+  ])
+  addCrack([
+    [-0.19, 0.9],
+    [-0.08, 0.86],
+    [0.01, 0.9],
+  ])
+  addCrack([
+    [0.16, 0.65],
+    [0.08, 0.6],
+    [0.02, 0.55],
+  ])
+  lean.add(crackGroup)
 
   /* ---------- main body shell ---------- */
   const body = mesh(c.body, paint)
@@ -829,6 +903,44 @@ export function createCarVisual(config: DriverConfig, anisotropy = 4): CarVisual
       for (const w of wheels) {
         const d = (deltaDistance / w.radius) * (1 - lock * 0.92)
         w.spin.rotation.x = (w.spin.rotation.x + d) % (Math.PI * 2)
+      }
+    },
+    setDamage(damage: CarDamageVisual) {
+      const o = clamp01(damage.overall)
+      const sideWear = Math.max(clamp01(damage.left), clamp01(damage.right))
+      const frontWear = clamp01(damage.front)
+
+      // scuffed, scorched paint that loses its clearcoat as the chassis takes hits
+      paint.color.copy(paintBase).lerp(scuffColor, o * 0.5 + sideWear * 0.1)
+      paint.roughness = livery.roughness + o * 0.42 + sideWear * 0.08
+      paint.clearcoat = 1 - o * 0.78
+      paint.clearcoatRoughness = 0.035 + o * 0.62
+      paint.envMapIntensity = 1.35 * (1 - o * 0.6)
+
+      stripePaint.color.copy(stripeBase).lerp(scuffColor, o * 0.45)
+      stripePaint.roughness = 0.24 + o * 0.4
+      stripePaint.clearcoat = 1 - o * 0.72
+      accentPaint.color.copy(accentBase).lerp(scuffColor, o * 0.35)
+      accentPaint.roughness = 0.26 + o * 0.35
+
+      // shattered windscreen: frosted glass plus visible crack lines
+      const w = clamp01(damage.windshield)
+      glass.color.copy(glassBase).lerp(scrubbedColor, w * 0.88)
+      glass.roughness = 0.055 + w * 0.48 + o * 0.08
+      glass.opacity = 0.94 + w * 0.05
+      glass.envMapIntensity = 2.1 * (1 - w * 0.72)
+      crackMat.opacity = clamp01((w - 0.03) * 1.35) * 0.95
+      crackGroup.visible = crackMat.opacity > 0.02
+
+      // dead or flickering headlights once the nose is caved in
+      headMat.emissiveIntensity = 2.4 * (1 - frontWear * 0.9)
+      headMat.color.copy(headBase).lerp(scuffColor, frontWear * 0.85)
+
+      // bent suspension and damaged tyres knock the wheels out of alignment
+      for (const w of wheels) {
+        const camber = (clamp01(damage.suspension) * 0.15 + clamp01(damage.tires) * 0.07) * (w.front ? 1 : -1) * w.side
+        w.root.rotation.z = camber
+        w.root.position.y = w.radius * (1 - clamp01(damage.tires) * 0.065) - clamp01(damage.suspension) * 0.018
       }
     },
   }

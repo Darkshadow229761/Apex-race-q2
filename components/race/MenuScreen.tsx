@@ -187,7 +187,7 @@ export function MenuScreen({ info, initialSetup, muted, isTouch, onToggleMute, o
                   <kbd className="key">Shift</kbd>
                   <span>Camera</span>
                   <kbd className="key">C</kbd>
-                  <span>Reset</span>
+                  <span>Repair</span>
                   <kbd className="key">R</kbd>
                 </div>
               )}
