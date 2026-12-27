@@ -211,6 +211,65 @@ button:disabled {
   transform: translateY(1px);
 }
 
+.btn-play {
+  gap: 13px;
+  padding: 0.8rem 1.4rem 0.78rem 0.9rem;
+  text-align: left;
+}
+
+.btn-play__icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  flex: none;
+  background: #08090b;
+  color: var(--accent);
+  clip-path: polygon(9px 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%, 0 9px);
+}
+
+.btn-play__icon svg {
+  width: 19px;
+  height: 19px;
+  margin-left: 3px;
+}
+
+.btn-play__text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  line-height: 1;
+}
+
+.btn-play__label {
+  font: italic 800 1.65rem/0.88 var(--font-display);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.btn-play__meta {
+  font: 700 0.56rem/1 var(--font-body);
+  letter-spacing: 0.17em;
+  text-transform: uppercase;
+  color: rgba(8, 9, 11, 0.72);
+  white-space: nowrap;
+}
+
+.btn-play__chev {
+  margin-left: auto;
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+
+.btn-play:hover svg {
+  transform: none;
+}
+
+.btn-play:hover .btn-play__chev {
+  transform: translateX(4px);
+}
+
 .btn-ghost {
   display: inline-flex;
   align-items: center;
@@ -2097,7 +2156,7 @@ input[type='range']::-moz-range-thumb {
 
   .menu__left {
     padding-top: 12px;
-    padding-bottom: 18px;
+    padding-bottom: 0;
     gap: 14px;
   }
 
@@ -2157,7 +2216,13 @@ input[type='range']::-moz-range-thumb {
   }
 
   .menu__actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 3;
     gap: 12px;
+    margin: 0 calc(-1 * clamp(18px, 4vw, 60px));
+    padding: 22px clamp(18px, 4vw, 60px) calc(14px + env(safe-area-inset-bottom));
+    background: linear-gradient(180deg, rgba(5, 6, 8, 0) 0%, rgba(5, 6, 8, 0.88) 30%, rgba(5, 6, 8, 0.98) 100%);
   }
 
   .menu__keys {
@@ -2168,6 +2233,13 @@ input[type='range']::-moz-range-thumb {
     flex: 1 1 100%;
     justify-content: center;
     padding: 1.05rem 1.2rem 1rem;
+    font-size: 1.4rem;
+  }
+
+  .btn-play {
+    gap: 12px;
+    justify-content: flex-start;
+    padding: 0.8rem 1.1rem 0.78rem 0.9rem;
     font-size: 1.4rem;
   }
 
@@ -2292,6 +2364,11 @@ input[type='range']::-moz-range-thumb {
 
   .btn-primary {
     padding: 0.88rem 1.7rem 0.84rem 1.8rem;
+    font-size: 1.3rem;
+  }
+
+  .btn-play {
+    padding: 0.7rem 1.3rem 0.68rem 0.8rem;
     font-size: 1.3rem;
   }
 

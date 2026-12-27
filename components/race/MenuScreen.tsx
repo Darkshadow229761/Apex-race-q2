@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { ChevronRight, Volume2, VolumeX } from 'lucide-react'
+import { ChevronRight, Play, Volume2, VolumeX } from 'lucide-react'
 import { DIFFICULTY_META, LAP_OPTIONS, type Difficulty } from '@/lib/game/config'
 import type { MenuInfo, RaceSetup } from '@/lib/game/types'
 import { Brand } from './Brand'
@@ -156,11 +156,20 @@ export function MenuScreen({ info, initialSetup, muted, isTouch, onToggleMute, o
             <div className="menu__actions">
               <button
                 type="button"
-                className="btn-primary"
+                className="btn-primary btn-play"
                 onClick={() => onStart({ difficulty, laps })}
+                aria-label={`Play race — ${laps} laps, ${DIFFICULTY_META[difficulty].label} difficulty`}
               >
-                Start Race
-                <ChevronRight aria-hidden="true" size={24} strokeWidth={2.6} />
+                <span className="btn-play__icon" aria-hidden="true">
+                  <Play size={20} fill="currentColor" strokeWidth={0} />
+                </span>
+                <span className="btn-play__text">
+                  <span className="btn-play__label">Play</span>
+                  <span className="btn-play__meta">
+                    {laps} laps · {DIFFICULTY_META[difficulty].label}
+                  </span>
+                </span>
+                <ChevronRight className="btn-play__chev" aria-hidden="true" size={24} strokeWidth={2.6} />
               </button>
               {isTouch ? (
                 <div className="menu__keys">
