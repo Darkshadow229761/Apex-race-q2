@@ -1,0 +1,263 @@
+import * as THREE from 'three'
+import { CAMERA_MODES, clamp, lerp, smoothstep, type CameraMode } from './config'
+import type { Vehicle } from './Vehicle'
+
+export type RigState = 'menu' | 'countdown' | 'racing' | 'finished'
+
+const UP = new THREE.Vector3(0, 1, 0)
+
+function lerpAngle(a: number, b: number, t: number) {
+  let d = b - a
+  while (d > Math.PI) d -= Math.PI * 2
+  while (d < -Math.PI) d += Math.PI * 2
+  return a + d * t
+}
+
+export class CameraRig {
+  readonly camera: THREE.PerspectiveCamera
+  mode: CameraMode = 'CHASE'
+  private camPos = new THREE.Vector3(0, 6, -20)
+  private lookAt = new THREE.Vector3()
+  private smoothYaw = 0
+  private fov = 56
+  private shake = new THREE.Vector3()
+  private kick = new THREE.Vector3()
+  private kickDecay = 4.5
+  private time = 0
+  private menuBlend = 0
+  private lastState: RigState = 'menu'
+  private modeBlend = 1
+  private modeFrom = new THREE.Vector3()
+  private cdFromPos = new THREE.Vector3()
+  private cdFromLook = new THREE.Vector3()
+  private cdBlend = 1
+  private tempQ = new THREE.Quaternion()
+  private tempE = new THREE.Euler()
+
+  constructor(aspect: number) {
+    this.camera = new THREE.PerspectiveCamera(55, aspect, 0.1, 6200)
+    this.camera.position.set(0, 8, -25)
+  }
+
+  setAspect(aspect: number) {
+    this.camera.aspect = aspect
+    this.camera.updateProjectionMatrix()
+  }
+
+  cycleMode() {
+    const idx = CAMERA_MODES.indexOf(this.mode)
+    this.mode = CAMERA_MODES[(idx + 1) % CAMERA_MODES.length]
+    this.modeFrom.copy(this.camPos)
+    this.modeBlend = 0
+    return this.mode
+  }
+
+  setMode(mode: CameraMode) {
+    if (this.mode === mode) return
+    this.mode = mode
+    this.modeFrom.copy(this.camPos)
+    this.modeBlend = 0
+  }
+
+  /** collision / impact camera kick */
+  impact(strength: number) {
+    const a = Math.random() * Math.PI * 2
+    const s = clamp(strength / 18, 0.1, 1.4)
+    this.kick.x += Math.cos(a) * s * 0.9
+    this.kick.y += (Math.random() * 0.7 + 0.2) * s
+    this.kick.z += Math.sin(a) * s * 0.9
+  }
+
+  /** Smoothly hand the camera over from the menu showcase to the countdown orbit. */
+  beginCountdown() {
+    this.cdFromPos.copy(this.camPos)
+    this.cdFromLook.copy(this.lookAt)
+    this.cdBlend = 0
+    this.mode = 'CHASE'
+    this.modeBlend = 1
+  }
+
+  snapBehind(v: Vehicle) {
+    this.smoothYaw = v.yaw
+    const back = 7.8
+    this.camPos.set(v.pos.x - Math.sin(v.yaw) * back, v.pos.y + 3.0, v.pos.z - Math.cos(v.yaw) * back)
+    this.lookAt.set(v.pos.x + Math.sin(v.yaw) * 4, v.pos.y + 1.1, v.pos.z + Math.cos(v.yaw) * 4)
+    this.fov = 56
+    this.modeBlend = 1
+  }
+
+  update(
+    dt: number,
+    state: RigState,
+    player: Vehicle,
+    opts: { countdownElapsed?: number; speedNorm?: number; time?: number; showcase?: boolean },
+  ) {
+    this.time += dt
+    const t = this.time
+    const speedNorm = clamp(opts.speedNorm ?? Math.abs(player.vLong) / player.tuning.maxSpeed, 0, 1)
+    const carPos = player.pos
+    const carYaw = player.yaw
+    const fx = Math.sin(carYaw)
+    const fz = Math.cos(carYaw)
+    const rx = Math.cos(carYaw)
+    const rz = -Math.sin(carYaw)
+
+    // kick decay
+    this.kick.multiplyScalar(Math.exp(-dt * this.kickDecay))
+
+    if (state === 'menu' || (state === 'finished' && opts.showcase)) {
+      // slow cinematic showcase orbit, biased so the car sits right-of-centre for the menu UI
+      const angle = (state === 'menu' ? 0.72 : 0.9) + Math.sin(t * 0.115) * 0.46 + (state === 'finished' ? (t % 100) * 0.05 : 0)
+      const radius = (state === 'menu' ? 5.7 : 5.2) + Math.sin(t * 0.07) * 0.35
+      const height = (state === 'menu' ? 1.32 : 1.15) + Math.sin(t * 0.09) * 0.14
+      const tx = carPos.x + Math.sin(carYaw + angle) * radius
+      const tz = carPos.z + Math.cos(carYaw + angle) * radius
+      const ty = carPos.y + height
+      const rate = 1 - Math.exp(-dt * 2.4)
+      this.camPos.x = lerp(this.camPos.x, tx, rate)
+      this.camPos.y = lerp(this.camPos.y, ty, rate)
+      this.camPos.z = lerp(this.camPos.z, tz, rate)
+      // look slightly to the car's left so the car renders right of centre
+      const lookLeft = state === 'menu' ? 1.75 : 0.0
+      const target = new THREE.Vector3(carPos.x - rx * lookLeft + fx * 0.2, carPos.y + 0.62, carPos.z - rz * lookLeft + fz * 0.2)
+      this.lookAt.lerp(target, rate)
+      this.fov = lerp(this.fov, state === 'menu' ? 41 : 44, 1 - Math.exp(-dt * 2))
+      this.camera.position.copy(this.camPos)
+      this.camera.up.set(0, 1, 0)
+      this.camera.lookAt(this.lookAt)
+      this.applyFov(dt)
+      this.lastState = state
+      return
+    }
+
+    if (state === 'countdown') {
+      const e = opts.countdownElapsed ?? 0
+      const k = smoothstep(1.5, 3.75, e)
+      const orbitAngle = Math.PI * 0.78 * (1 - k)
+      const radius = lerp(6.4, 7.9, k)
+      const height = lerp(1.55, 3.05, k)
+      const ang = carYaw + Math.PI - orbitAngle
+      const p = new THREE.Vector3(carPos.x + Math.sin(ang) * radius, carPos.y + height, carPos.z + Math.cos(ang) * radius)
+      const lookTarget = new THREE.Vector3(
+        carPos.x + Math.sin(carYaw) * lerp(0.2, 4.0, k),
+        carPos.y + lerp(0.75, 1.1, k),
+        carPos.z + Math.cos(carYaw) * lerp(0.2, 4.0, k),
+      )
+      this.cdBlend = Math.min(1, this.cdBlend + dt / 0.85)
+      const cb = smoothstep(0, 1, this.cdBlend)
+      if (cb < 1) {
+        p.lerpVectors(this.cdFromPos, p, cb)
+        lookTarget.lerpVectors(this.cdFromLook, lookTarget, cb)
+      }
+      const r = 1 - Math.exp(-dt * 6)
+      this.camPos.lerp(p, r)
+      this.lookAt.lerp(lookTarget, 1 - Math.exp(-dt * 6))
+      this.smoothYaw = carYaw
+      this.fov = lerp(this.fov, lerp(46, 56, k), 1 - Math.exp(-dt * 4))
+      this.camera.position.copy(this.camPos)
+      this.camera.up.set(0, 1, 0)
+      this.camera.lookAt(this.lookAt)
+      this.applyFov(dt)
+      this.modeBlend = 1
+      this.lastState = state
+      return
+    }
+
+    // racing — chase, close, hood, bumper
+    this.modeBlend = Math.min(1, this.modeBlend + dt * 3.2)
+    const slipAngle = Math.atan2(player.vLat, Math.abs(player.vLong) + 4)
+    const targetCamYaw = carYaw + slipAngle * 0.35
+    const yawRate = state === 'racing' ? lerp(7.2, 5.0, speedNorm) : 4.0
+    this.smoothYaw = lerpAngle(this.smoothYaw, targetCamYaw, 1 - Math.exp(-dt * yawRate))
+    const sfx = Math.sin(this.smoothYaw)
+    const sfz = Math.cos(this.smoothYaw)
+    const srx = Math.cos(this.smoothYaw)
+    const srz = -Math.sin(this.smoothYaw)
+
+    // shake amount from surface, kerbs and speed
+    const rumble = (player.offTrack ? 1 : 0) * (0.028 + speedNorm * 0.07) + player.bump * 0.035 + speedNorm * speedNorm * 0.006
+    this.shake.set(
+      Math.sin(t * 41.7) * rumble + Math.sin(t * 73.1) * rumble * 0.4,
+      Math.sin(t * 57.3 + 1.3) * rumble * 0.85,
+      Math.sin(t * 36.9 + 0.4) * rumble * 0.5,
+    )
+
+    if (this.mode === 'CHASE' || this.mode === 'CLOSE') {
+      const close = this.mode === 'CLOSE'
+      const accelKick = clamp(player.longAccel / 14, -1, 1)
+      const baseDist = close ? 5.6 : 7.7
+      const dist = baseDist + speedNorm * (close ? 1.9 : 3.1) - accelKick * 0.42
+      const height = (close ? 2.15 : 2.95) + speedNorm * 0.32
+      const lateralLean = -player.steer * (close ? 0.42 : 0.28) * (0.35 + speedNorm * 0.65)
+
+      const desired = new THREE.Vector3(
+        carPos.x - sfx * dist + srx * lateralLean,
+        carPos.y + height,
+        carPos.z - sfz * dist + srz * lateralLean,
+      )
+      // harder to pull away while accelerating, tighter once settled
+      const followRate = lerp(4.6, 7.6, speedNorm) - Math.max(0, accelKick) * 1.3
+      const r = 1 - Math.exp(-dt * followRate)
+      this.camPos.lerp(desired, r)
+      this.camPos.x += this.shake.x + this.kick.x
+      this.camPos.y += this.shake.y * 0.7 + this.kick.y
+      this.camPos.z += this.shake.z + this.kick.z
+
+      const lookAhead = 3.4 + speedNorm * (close ? 3.6 : 4.8)
+      const lookTarget = new THREE.Vector3(
+        carPos.x + fx * lookAhead + player.vx * 0.07,
+        carPos.y + 0.95 + speedNorm * 0.1,
+        carPos.z + fz * lookAhead + player.vz * 0.07,
+      )
+      this.lookAt.lerp(lookTarget, 1 - Math.exp(-dt * (5.6 + speedNorm * 3)))
+
+      // blend from another camera mode smoothly for the first fraction of a second
+      const renderPos = this.modeBlend < 1 ? this.modeFrom.clone().lerp(this.camPos, smoothstep(0, 1, this.modeBlend)) : this.camPos
+      this.camera.position.copy(renderPos)
+      this.camera.up.set(0, 1, 0)
+      this.camera.lookAt(this.lookAt)
+      const targetFov = (close ? 50 : 55) + speedNorm * (close ? 11 : 15) + Math.max(0, accelKick) * 2.4 + Math.min(0, accelKick) * -1.2
+      this.fov = lerp(this.fov, clamp(targetFov, 46, 78), 1 - Math.exp(-dt * 3.2))
+      // subtle roll into the corner
+      const roll = -player.steer * speedNorm * (close ? 0.04 : 0.032) - clamp(player.vLat / 22, -1, 1) * 0.02
+      this.camera.rotateZ(roll)
+      this.applyFov(dt)
+    } else {
+      // on-board cameras locked to the chassis
+      const hood = this.mode === 'HOOD'
+      const lx = hood ? 0 : 0
+      const ly = hood ? 0.93 : 0.5
+      const lz = hood ? 0.82 : 2.42
+      const pos = player.localToWorld(lx, ly, lz)
+      const amp = (player.offTrack ? 0.011 + speedNorm * 0.02 : 0) + player.bump * 0.013 + speedNorm * speedNorm * 0.0022
+      const sx = Math.sin(t * 67.3) * amp + Math.sin(t * 31.1) * amp * 0.6
+      const sy = Math.sin(t * 53.7 + 0.9) * amp * 0.9 + this.kick.y * 0.01
+      pos.x += rx * sx + fx * this.kick.z * 0.02
+      pos.y += sy
+      pos.z += rz * sx + fz * this.kick.z * 0.02
+      this.camera.position.copy(pos)
+      this.camPos.copy(pos)
+
+      const pitch = -clamp(player.longAccel / 32, -1, 1) * 0.028 + sy * 0.55
+      const roll = clamp(player.latAccel / 34, -1, 1) * 0.024 + sx * 0.35
+      this.tempE.set(pitch, Math.PI, roll, 'YXZ')
+      this.tempQ.setFromEuler(this.tempE)
+      this.camera.quaternion.copy(player.visual.root.quaternion).multiply(this.tempQ)
+      const baseFov = hood ? 63 : 65
+      this.fov = lerp(this.fov, baseFov + speedNorm * (hood ? 13 : 15), 1 - Math.exp(-dt * 3.5))
+      this.applyFov(dt)
+    }
+    void UP
+    void rx
+    void rz
+    this.lastState = state
+  }
+
+  private applyFov(dt: number) {
+    void dt
+    if (Math.abs(this.camera.fov - this.fov) > 0.01) {
+      this.camera.fov = this.fov
+      this.camera.updateProjectionMatrix()
+    }
+  }
+}
