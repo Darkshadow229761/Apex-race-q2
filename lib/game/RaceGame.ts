@@ -34,7 +34,7 @@ import {
 } from './settings'
 import { Environment } from './Environment'
 import { ParticleSystem, type EmitOptions } from './Particles'
-import { PostFX } from './PostFX'
+import { PostFX, detectSoftwareRenderer } from './PostFX'
 import { SkidMarks } from './SkidMarks'
 import { Track } from './Track'
 import { buildTrackScenery, type TrackSceneryHandles } from './TrackScenery'
@@ -117,8 +117,6 @@ export class RaceGame {
   private fpsAcc = 0
   private aniso = 4
   private photoMode = false
-  private debugFrames = 0
-  private debugRaw = false
   private mirrorEnabled = false
   private rearCam = new THREE.PerspectiveCamera(46, 2.6, 0.3, 700)
   private phaseTime = 0
@@ -150,6 +148,8 @@ export class RaceGame {
   private collisionCooldown = 0
 
   private qualityHigh: boolean
+  private softwareGL: boolean
+  private backgroundPaused = false
   private pixelRatio = 1
   private resizeW = 1
   private resizeH = 1
@@ -205,7 +205,6 @@ export class RaceGame {
 
     const coarse = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
     const small = typeof window !== 'undefined' && window.innerWidth < 860
-    this.qualityHigh = !coarse && !small && (navigator.hardwareConcurrency ?? 8) >= 4
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -213,6 +212,8 @@ export class RaceGame {
       powerPreference: 'high-performance',
       stencil: false,
     })
+    this.softwareGL = detectSoftwareRenderer(this.renderer)
+    this.qualityHigh = !this.softwareGL && !coarse && !small && (navigator.hardwareConcurrency ?? 8) >= 4
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     this.renderer.toneMappingExposure = 0.92
@@ -670,7 +671,8 @@ export class RaceGame {
 
   private resolutionScale() {
     const adaptive = [1, 0.86, 0.74, 0.64][Math.min(this.adaptiveStep, 3)]
-    return adaptive * clamp(this.gfx.resolutionScale, 0.4, 1.2)
+    const scale = adaptive * clamp(this.gfx.resolutionScale, 0.4, 1.2)
+    return this.softwareGL ? Math.min(0.7, scale) : scale
   }
 
   dispose() {
@@ -826,10 +828,16 @@ export class RaceGame {
   /* Frame loop                                                       */
   /* ================================================================ */
 
+  /** Stops rendering the menu world while a full-screen overlay (garage viewer) covers the canvas. */
+  setBackgroundPaused(paused: boolean) {
+    this.backgroundPaused = paused
+  }
+
   private frame = () => {
     if (!this.running) return
     this.raf = requestAnimationFrame(this.frame)
     const rawDt = this.clock.getDelta()
+    if (this.backgroundPaused && this.phase === 'menu') return
     let dt = Math.min(0.05, Math.max(0.0001, rawDt))
     if (this.fpsLimit > 0) {
       this.fpsAcc += rawDt
@@ -852,31 +860,7 @@ export class RaceGame {
     this.update(dt)
     const speedNorm = clamp(Math.abs(this.player.vLong) / this.player.tuning.maxSpeed, 0, 1)
     this.postfx.setMotionBlur(this.gfx.motionBlur && this.phase === 'racing' ? speedNorm * speedNorm * 0.95 : 0)
-    if (this.debugRaw) {
-      this.renderer.render(this.scene, this.rig.camera)
-    } else {
-      this.postfx.render(dt, this.rig.camera)
-    }
-    if (this.debugFrames < 3) {
-      this.debugFrames++
-      console.log(
-        '[v0] frame',
-        this.debugFrames,
-        'calls',
-        this.renderer.info.render.calls,
-        'tris',
-        this.renderer.info.render.triangles,
-        'cam',
-        this.rig.camera.position.toArray().map((n) => Math.round(n)),
-        'phase',
-        this.phase,
-        'children',
-        this.scene.children.length,
-        'size',
-        this.renderer.domElement.width,
-        this.renderer.domElement.height,
-      )
-    }
+    this.postfx.render(dt, this.rig.camera)
     if (this.mirrorEnabled && (this.phase === 'racing' || this.phase === 'countdown')) this.renderMirror()
     this.trackPerformance(rawDt)
   }

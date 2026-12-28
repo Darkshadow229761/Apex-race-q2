@@ -180,6 +180,18 @@ const GRADE_SHADER = {
   `,
 }
 
+/** True when WebGL is being emulated on the CPU (headless browsers, VMs without a GPU). */
+export function detectSoftwareRenderer(renderer: THREE.WebGLRenderer): boolean {
+  try {
+    const gl = renderer.getContext()
+    const ext = gl.getExtension('WEBGL_debug_renderer_info')
+    const name = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : ''
+    return /swiftshader|llvmpipe|softpipe|software|basic render|swangle|microsoft basic/i.test(name)
+  } catch {
+    return false
+  }
+}
+
 export class PostFX {
   readonly composer: EffectComposer
   private renderer: THREE.WebGLRenderer
@@ -188,11 +200,15 @@ export class PostFX {
   private bloomPass: UnrealBloomPass
   private smaaPass: SMAAPass
   private high: boolean
+  /** Software rasterisers (SwiftShader, llvmpipe) cannot run the AO/bloom/SMAA chain reliably. */
+  readonly softwareGL: boolean
   private width = 1
   private height = 1
 
   constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, high: boolean) {
     this.renderer = renderer
+    this.softwareGL = detectSoftwareRenderer(renderer)
+    if (this.softwareGL) high = false
     this.high = high
     const size = renderer.getDrawingBufferSize(new THREE.Vector2())
     this.width = Math.max(1, size.x)
@@ -208,35 +224,35 @@ export class PostFX {
     })
 
     const composer = new EffectComposer(renderer, rt)
-    const pfxMode = typeof localStorage !== 'undefined' ? localStorage.getItem('apex.pfx') || 'all' : 'all'
-    const allow = (name: string) => pfxMode === 'all' || pfxMode.split(',').includes(name)
     composer.addPass(new RenderPass(scene, camera))
 
     const ssao = new ShaderPass(SSAO_SHADER)
     ssao.uniforms.tDepth.value = depthTexture
     ssao.enabled = high
-    if (allow('ssao')) composer.addPass(ssao)
+    composer.addPass(ssao)
     this.ssaoPass = ssao
 
-    const bloom = new UnrealBloomPass(new THREE.Vector2(this.width, this.height), high ? 0.24 : 0.16, 0.62, 0.92)
-    if (allow('bloom')) composer.addPass(bloom)
+    const bloom = new UnrealBloomPass(new THREE.Vector2(this.width, this.height), high ? 0.16 : 0.1, 0.5, 1.05)
+    bloom.enabled = high
+    composer.addPass(bloom)
     this.bloomPass = bloom
 
     const grade = new ShaderPass(GRADE_SHADER)
-    if (allow('grade')) composer.addPass(grade)
+    composer.addPass(grade)
     this.gradePass = grade
 
     const smaa = new SMAAPass()
-    if (allow('smaa')) composer.addPass(smaa)
+    smaa.enabled = high
+    composer.addPass(smaa)
     this.smaaPass = smaa
     composer.addPass(new OutputPass())
     this.composer = composer
   }
 
   setOptions(opts: { ambientOcclusion: boolean; bloom: boolean; antiAliasing: boolean }) {
-    this.ssaoPass.enabled = opts.ambientOcclusion
-    this.bloomPass.enabled = opts.bloom
-    this.smaaPass.enabled = opts.antiAliasing
+    this.ssaoPass.enabled = opts.ambientOcclusion && !this.softwareGL
+    this.bloomPass.enabled = opts.bloom && !this.softwareGL
+    this.smaaPass.enabled = opts.antiAliasing && !this.softwareGL
   }
 
   setMotionBlur(amount: number) {
@@ -260,8 +276,8 @@ export class PostFX {
 
   setHigh(high: boolean) {
     this.high = high
-    this.ssaoPass.enabled = high
-    this.bloomPass.strength = high ? 0.24 : 0.16
+    this.ssaoPass.enabled = high && !this.softwareGL
+    this.bloomPass.strength = high ? 0.16 : 0.1
   }
 
   render(dt: number, camera: THREE.PerspectiveCamera) {

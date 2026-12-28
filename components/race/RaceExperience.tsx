@@ -378,6 +378,14 @@ export function RaceExperience() {
     }
   }, [worldTrackId])
 
+  /* ---------------- pause menu world behind full-screen overlays ---------------- */
+  useEffect(() => {
+    gameRef.current?.setBackgroundPaused(screen === 'garage')
+    return () => {
+      gameRef.current?.setBackgroundPaused(false)
+    }
+  }, [screen, phase])
+
   /* ---------------- touch + fullscreen ---------------- */
   useEffect(() => {
     const mq = window.matchMedia('(pointer: coarse)')

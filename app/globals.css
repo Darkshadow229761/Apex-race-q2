@@ -1046,6 +1046,12 @@ button:disabled {
   background: #07080a;
 }
 
+.garage-viewer.garage__viewer {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+
 .garage-viewer__canvas {
   display: block;
   width: 100%;
@@ -2377,7 +2383,7 @@ table.standings tr.is-player td:first-child {
 .hud-info__row {
   display: flex;
   align-items: baseline;
-  gap: 18px;
+  gap: 22px;
 }
 
 .hud-pos {
@@ -2395,7 +2401,7 @@ table.standings tr.is-player td:first-child {
 }
 
 .hud-pos__num {
-  font-size: clamp(2.1rem, 3.5vw, 3rem);
+  font-size: clamp(1.8rem, 2.7vw, 2.35rem);
 }
 
 .hud-pos__of {
@@ -2408,24 +2414,29 @@ table.standings tr.is-player td:first-child {
 .hud-lap {
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  gap: 7px;
   font-family: var(--font-display);
+  white-space: nowrap;
+}
+
+.hud-lap .hud-label {
+  margin-right: 1px;
 }
 
 .hud-lap__num {
-  font-size: clamp(1.45rem, 2.2vw, 1.95rem);
+  font-size: clamp(1.2rem, 1.7vw, 1.5rem);
   font-weight: 600;
 }
 
 .hud-lap__of {
-  font-size: 0.92rem;
+  font-size: 0.82rem;
   color: rgba(255, 255, 255, 0.62);
 }
 
 .hud-clock {
   font-family: var(--font-display);
   font-weight: 600;
-  font-size: clamp(1.2rem, 1.9vw, 1.65rem);
+  font-size: clamp(1.05rem, 1.5vw, 1.35rem);
   letter-spacing: 0.04em;
 }
 
@@ -2435,9 +2446,10 @@ table.standings tr.is-player td:first-child {
   gap: 14px;
   font-family: var(--font-display);
   font-weight: 600;
-  font-size: 0.78rem;
+  font-size: 0.72rem;
   letter-spacing: 0.1em;
   color: rgba(255, 255, 255, 0.7);
+  white-space: nowrap;
 }
 
 .hud-subline b {
