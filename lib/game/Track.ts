@@ -88,10 +88,12 @@ export class Track {
   readonly mapPoints: [number, number][]
   readonly cornerCount: number
 
-  constructor() {
-    const pts = TRACK_CONTROL_POINTS.map(
-      ([x, y, z]) => new THREE.Vector3(x * WORLD_SCALE, y, z * WORLD_SCALE),
-    )
+  /**
+   * Route control points are authored as [x, z, elevation] (metres, before scaling).
+   * The world is Y-up, so the elevation becomes Y and the second value becomes Z.
+   */
+  constructor(controlPoints: [number, number, number][] = TRACK_CONTROL_POINTS, worldScale = WORLD_SCALE) {
+    const pts = controlPoints.map(([x, z, elevation]) => new THREE.Vector3(x * worldScale, elevation, z * worldScale))
     this.curve = new THREE.CatmullRomCurve3(pts, true, 'centripetal', 0.5)
     this.curve.arcLengthDivisions = 5000
     this.length = this.curve.getLength()

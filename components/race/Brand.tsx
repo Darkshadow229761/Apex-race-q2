@@ -1,8 +1,12 @@
-export function Brand({ small = false }: { small?: boolean }) {
+export function Brand({ className = '', compact = false }: { className?: string; compact?: boolean }) {
   return (
-    <div className="brand" aria-label="APEX Racing">
-      <span className="brand__mark" aria-hidden="true" />
-      <span className="brand__word" style={small ? { fontSize: '1.2rem' } : undefined}>
+    <div className={`brand${compact ? ' brand--compact' : ''}${className ? ` ${className}` : ''}`} aria-label="APEX Racing">
+      <span className="brand__mark" aria-hidden="true">
+        <i />
+        <i />
+        <i />
+      </span>
+      <span className="brand__word">
         APEX<em>//</em>RACING
       </span>
     </div>

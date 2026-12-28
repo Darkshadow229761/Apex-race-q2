@@ -30,12 +30,22 @@ const WHEELBASE = 2.76
 const DRAG = 0.00033
 const ROLL = 0.32
 
+export interface VehicleAssists {
+  abs: boolean
+  tractionControl: boolean
+  stabilityControl: boolean
+  transmission: 'auto' | 'manual'
+}
+
 export class Vehicle {
-  readonly config: DriverConfig
-  readonly visual: CarVisual
+  config: DriverConfig
+  visual: CarVisual
   readonly isPlayer: boolean
   readonly id: string
   readonly name: string
+
+  assists: VehicleAssists = { abs: true, tractionControl: true, stabilityControl: true, transmission: 'auto' }
+  private manualGear = 1
 
   tuning: VehicleTuning = {
     engineAccel: 14.2,
@@ -138,6 +148,7 @@ export class Vehicle {
     this.offTrack = false
     this.surface = 'tarmac'
     this.gear = 1
+    this.manualGear = 1
     this.rpm = 1200
     this.input = { throttle: 0, brake: 0, steer: 0, handbrake: 0 }
     this.prevThrottle = 0
@@ -199,11 +210,22 @@ export class Vehicle {
     this.lastWallImpact = 0
     this.lastWallSide = 0
     const inp = this.input
-    const throttle = clamp(inp.throttle, 0, 1)
+    const assists = this.assists
+    let throttle = clamp(inp.throttle, 0, 1)
     const brake = clamp(inp.brake, 0, 1)
     const steerIn = clamp(inp.steer, -1, 1)
     const handbrake = clamp(inp.handbrake, 0, 1)
     this.handbrakeAmt = handbrake
+
+    if (assists.tractionControl) {
+      // cut torque when the rear is already sliding under power
+      const cut = clamp((this.slip - 0.4) * 1.5, 0, 0.55)
+      throttle *= 1 - cut
+    }
+    if (assists.transmission === 'manual' && this.rpm > 8050) {
+      // soft rev limiter in manual mode
+      throttle *= 0.45
+    }
 
     // steering input smoothing
     const sRate = steerIn === 0 ? this.tuning.steerRate * 1.7 : this.tuning.steerRate
@@ -255,7 +277,8 @@ export class Vehicle {
     // --- engine / brakes / drag -------------------------------------------
     const speedRatio = clamp(vLong0 / this.tuning.maxSpeed, 0, 1)
     const powerCurve = Math.max(0, 1 - speedRatio ** 3)
-    const launchTraction = 1 - 0.24 * Math.exp(-Math.abs(vLong0) / 7.5)
+    const rawLaunch = 1 - 0.24 * Math.exp(-Math.abs(vLong0) / 7.5)
+    const launchTraction = assists.tractionControl ? Math.max(0.9, rawLaunch) : rawLaunch
     const offRoadTraction = this.offTrack ? 0.72 : 1
     let aLong = 0
 
@@ -273,8 +296,9 @@ export class Vehicle {
       }
     }
     if (brake > 0.001) {
+      const brakeForce = assists.abs ? 25 : brake > 0.86 ? 20.5 : 23.5
       if (vLong0 > 0.4) {
-        aLong -= 25 * this.tuning.brakeScale * brake * surfaceGrip
+        aLong -= brakeForce * this.tuning.brakeScale * brake * surfaceGrip
       } else if (vLong0 > -this.tuning.reverseMax) {
         aLong -= 6.4 * brake * (1 - clamp(-vLong0 / this.tuning.reverseMax, 0, 1)) * (0.5 + 0.5 * surfaceGrip)
       }
@@ -321,14 +345,28 @@ export class Vehicle {
     let finalLat = this.vx * rxv + this.vz * rzv
 
     // lateral grip removes sideways velocity, capped by the friction circle
-    const latRate = (handbrakeSlide ? 2.8 : 9.2) * (0.6 + 0.4 * surfaceGrip) * (this.offTrack ? 0.62 : 1)
+    const latRate =
+      (handbrakeSlide ? 2.8 : 9.2) * (0.6 + 0.4 * surfaceGrip) * (this.offTrack ? 0.62 : 1) * (assists.stabilityControl ? 1.1 : 1)
     const maxDrop = latLimit * dt
     let drop = finalLat * (1 - Math.exp(-dt * latRate))
     if (Math.abs(drop) > maxDrop) drop = Math.sign(drop) * maxDrop
     finalLat -= drop
 
+    if (assists.stabilityControl) {
+      // stability control trims yaw when the car gets sideways
+      const latch = Math.abs(finalLat) / (5.5 + Math.abs(finalLong) * 0.12)
+      this.yawRate *= 1 - clamp(latch - 0.55, 0, 0.6) * 0.85
+    }
+
     // power oversteer: a bootful throttle mid-corner nudges the rear loose
-    if (!handbrakeSlide && throttle > 0.85 && Math.abs(this.steer) > 0.55 && speedAbs > 12 && speedAbs < 55) {
+    if (
+      !assists.stabilityControl &&
+      !handbrakeSlide &&
+      throttle > 0.85 &&
+      Math.abs(this.steer) > 0.55 &&
+      speedAbs > 12 &&
+      speedAbs < 55
+    ) {
       this.yawRate += Math.sign(steerAngle) * dt * 0.35 * (1 - surfaceGrip + 0.15)
     }
 
@@ -435,13 +473,32 @@ export class Vehicle {
     return { wallImpact: this.lastWallImpact, wallSide: this.lastWallSide }
   }
 
+  /** Manual sequential shift request (+1 up, -1 down). */
+  shift(dir: number) {
+    if (this.assists.transmission !== 'manual') return
+    this.manualGear = clamp(this.manualGear + dir, 1, 7)
+    this.gear = this.manualGear
+  }
+
   private updateGearbox(dt: number, throttle: number, brake: number) {
     const kmh = Math.max(0, this.vLong * 3.6)
     const ratio = clamp(this.tuning.maxSpeed / 87, 0.75, 1.15)
     const bounds = [0, 56, 96, 136, 176, 216, 256, 330].map((v) => v * ratio)
     let g = 1
-    while (g < 7 && kmh > bounds[g]) g++
-    this.gear = g
+    if (this.assists.transmission === 'manual') {
+      g = clamp(this.manualGear, 1, 7)
+      this.gear = g
+      if (kmh < 4 && this.manualGear !== 1 && brake > 0.5) {
+        // coming to a stop in manual mode settles back on first gear
+        this.manualGear = 1
+        g = 1
+        this.gear = 1
+      }
+    } else {
+      while (g < 7 && kmh > bounds[g]) g++
+      this.gear = g
+      this.manualGear = g
+    }
     const lo = bounds[g - 1]
     const hi = bounds[g]
     const frac = clamp((kmh - lo) / Math.max(1, hi - lo), 0, 1)

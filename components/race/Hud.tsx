@@ -1,59 +1,80 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
-import { Camera, Pause, Volume2, VolumeX } from 'lucide-react'
-import { formatTime, clamp } from '@/lib/game/config'
+import { Pause } from 'lucide-react'
+import { clamp, formatTime } from '@/lib/game/config'
 import type { RaceGame } from '@/lib/game/RaceGame'
-import type { MenuInfo, RaceEvent as RaceFeedEvent, RacePhase } from '@/lib/game/types'
+import type { HudMode } from '@/lib/game/settings'
+import type { MenuInfo, RaceEvent as RaceFeedEvent, RacePhase, RaceSetup } from '@/lib/game/types'
 
 interface HudProps {
   gameRef: React.RefObject<RaceGame | null>
   phase: RacePhase
   events: RaceFeedEvent[]
   menuInfo: MenuInfo | null
-  muted: boolean
+  hudMode: HudMode
+  mirror: boolean
+  setup: RaceSetup
+  personalBest: number | null
   isTouch: boolean
-  onToggleMute: () => void
   onPause: () => void
-  onCamera: () => void
 }
 
-const RPM_SEGMENTS = 18
+const RPM_SEGMENTS = 20
 
-export function Hud({ gameRef, phase, events, menuInfo, muted, isTouch, onToggleMute, onPause, onCamera }: HudProps) {
+export function Hud({
+  gameRef,
+  phase,
+  events,
+  menuInfo,
+  hudMode,
+  mirror,
+  setup,
+  personalBest,
+  isTouch,
+  onPause,
+}: HudProps) {
   const posRef = useRef<HTMLSpanElement>(null)
+  const posOfRef = useRef<HTMLSpanElement>(null)
   const lapRef = useRef<HTMLSpanElement>(null)
   const lapsRef = useRef<HTMLSpanElement>(null)
+  const lapBoxRef = useRef<HTMLDivElement>(null)
+  const posBoxRef = useRef<HTMLDivElement>(null)
   const raceTimeRef = useRef<HTMLDivElement>(null)
   const lapTimeRef = useRef<HTMLSpanElement>(null)
   const bestRef = useRef<HTMLSpanElement>(null)
-  const lastLapRef = useRef<HTMLElement>(null)
-  const bestLapRef = useRef<HTMLElement>(null)
-  const sessionRef = useRef<HTMLElement>(null)
+  const bestLabelRef = useRef<HTMLSpanElement>(null)
+  const lastLapRef = useRef<HTMLSpanElement>(null)
+  const sessionRef = useRef<HTMLSpanElement>(null)
   const speedRef = useRef<HTMLSpanElement>(null)
   const gearRef = useRef<HTMLSpanElement>(null)
   const gearBoxRef = useRef<HTMLDivElement>(null)
   const throttleRef = useRef<HTMLDivElement>(null)
   const brakeRef = useRef<HTMLDivElement>(null)
-  const flagRef = useRef<HTMLSpanElement>(null)
+  const slipRef = useRef<HTMLDivElement>(null)
+  const steerRef = useRef<HTMLDivElement>(null)
+  const gapAheadRef = useRef<HTMLSpanElement>(null)
+  const gapBehindRef = useRef<HTMLSpanElement>(null)
+  const gapBoxRef = useRef<HTMLDivElement>(null)
   const camRef = useRef<HTMLSpanElement>(null)
-  const rpmRefs = useRef<(HTMLSpanElement | null)[]>([])
-  const mapRefs = useRef<(SVGCircleElement | null)[]>([])
-  const playerHaloRef = useRef<SVGCircleElement>(null)
+  const modeRef = useRef<HTMLSpanElement>(null)
+  const warnRef = useRef<HTMLDivElement>(null)
+  const warnTextRef = useRef<HTMLSpanElement>(null)
   const bigRef = useRef<HTMLDivElement>(null)
   const bigKickerRef = useRef<HTMLDivElement>(null)
   const bigTextRef = useRef<HTMLDivElement>(null)
-  const wrongRef = useRef<HTMLDivElement>(null)
-  const hintRef = useRef<HTMLDivElement>(null)
-  const hintTextRef = useRef<HTMLSpanElement>(null)
+  const rpmRefs = useRef<(HTMLSpanElement | null)[]>([])
+  const mapRefs = useRef<(SVGCircleElement | null)[]>([])
+  const playerHaloRef = useRef<SVGCircleElement>(null)
+  const pbChipRef = useRef<HTMLSpanElement>(null)
+  const goTimerRef = useRef(0)
 
   const mapPoints = menuInfo?.mapPoints ?? []
   const polyline = mapPoints.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ')
   const startPoint = mapPoints[0]
 
-  // initial lap count marker
   useEffect(() => {
-    if (lapsRef.current) lapsRef.current.textContent = String(gameRef.current?.getTelemetry().laps ?? 3)
+    if (lapsRef.current) lapsRef.current.textContent = String(gameRef.current?.getTelemetry().laps || '')
   }, [gameRef, phase])
 
   useEffect(() => {
@@ -61,9 +82,10 @@ export function Hud({ gameRef, phase, events, menuInfo, muted, isTouch, onToggle
     let lastCount = -1
     let lastGo = false
     let lastFlag = ''
-    let lastPop = 0
+    let lastGear = 0
+    let lastLapShown = ''
 
-    const restartPop = (el: HTMLElement | null) => {
+    const pop = (el: HTMLElement | null) => {
       if (!el) return
       el.classList.remove('pop')
       void el.offsetWidth
@@ -77,53 +99,93 @@ export function Hud({ gameRef, phase, events, menuInfo, muted, isTouch, onToggle
       const t = game.getTelemetry()
 
       if (posRef.current) posRef.current.textContent = String(t.position)
+      if (posOfRef.current) posOfRef.current.textContent = `/${t.totalCars}`
       if (lapRef.current) lapRef.current.textContent = String(t.lap)
-      if (lapsRef.current) lapsRef.current.textContent = String(t.laps)
+      if (lapsRef.current) lapsRef.current.textContent = t.laps > 0 ? String(t.laps) : ''
       if (raceTimeRef.current) raceTimeRef.current.textContent = formatTime(t.raceTime)
       if (lapTimeRef.current) lapTimeRef.current.textContent = formatTime(t.lapTime)
-      if (bestRef.current) bestRef.current.textContent = t.bestLap != null ? formatTime(t.bestLap) : '–:––.–––'
+      if (bestRef.current) {
+        const best = t.bestLap ?? personalBest
+        bestRef.current.textContent = best != null ? formatTime(best) : '–:––.–––'
+      }
       if (lastLapRef.current) lastLapRef.current.textContent = t.lastLap != null ? formatTime(t.lastLap) : '–:––.–––'
-      if (bestLapRef.current) bestLapRef.current.textContent = t.bestLap != null ? formatTime(t.bestLap) : '–:––.–––'
       if (sessionRef.current) sessionRef.current.textContent = t.sessionBest != null ? formatTime(t.sessionBest) : '–:––.–––'
 
+      const isRace = t.raceMode === 'race' || t.raceMode === 'career'
+      if (posBoxRef.current) posBoxRef.current.style.display = isRace ? '' : 'none'
+      if (lapBoxRef.current) lapBoxRef.current.style.display = t.laps > 0 ? '' : 'none'
+      if (gapBoxRef.current) gapBoxRef.current.style.display = isRace ? '' : 'none'
+
       if (speedRef.current) speedRef.current.textContent = String(Math.round(t.speedKmh))
-      if (gearRef.current) gearRef.current.textContent = String(t.gear)
+      if (gearRef.current) {
+        gearRef.current.textContent = String(t.gear)
+        if (t.gear !== lastGear) {
+          if (lastGear !== 0) pop(gearBoxRef.current)
+          lastGear = t.gear
+        }
+      }
 
       const norm = clamp((t.rpm - 1000) / (t.redline - 1000), 0, 1.05)
       const lit = Math.round(clamp(norm, 0, 1) * RPM_SEGMENTS)
       for (let i = 0; i < RPM_SEGMENTS; i++) {
         const seg = rpmRefs.current[i]
-        if (!seg) continue
-        seg.classList.toggle('is-on', i < lit)
+        if (seg) seg.classList.toggle('is-on', i < lit)
       }
-      const redline = t.rpm > 7450
-      if (gearBoxRef.current) gearBoxRef.current.classList.toggle('is-red', redline)
+      if (gearBoxRef.current) {
+        gearBoxRef.current.classList.toggle('is-red', t.rpm > 7450)
+        gearBoxRef.current.style.setProperty('--rpm', String(clamp(norm, 0, 1)))
+      }
 
-      if (throttleRef.current) throttleRef.current.style.transform = `scaleX(${clamp(t.throttle, 0, 1)})`
-      if (brakeRef.current) brakeRef.current.style.transform = `scaleX(${clamp(t.brake, 0, 1)})`
+      if (throttleRef.current) throttleRef.current.style.transform = `scaleY(${clamp(t.throttle, 0, 1)})`
+      if (brakeRef.current) brakeRef.current.style.transform = `scaleY(${clamp(t.brake, 0, 1)})`
+      if (slipRef.current) slipRef.current.style.transform = `scaleX(${clamp(t.slip, 0, 1)})`
+      if (steerRef.current) steerRef.current.style.left = `${50 + clamp(t.steerInput, -1, 1) * 46}%`
 
-      // minimap markers
+      if (gapAheadRef.current) {
+        gapAheadRef.current.textContent = t.gapAheadSec != null ? `+${t.gapAheadSec.toFixed(3)}` : '—'
+      }
+      if (gapBehindRef.current) {
+        gapBehindRef.current.textContent = t.gapBehindSec != null ? `+${t.gapBehindSec.toFixed(3)}` : '—'
+      }
+      if (camRef.current) camRef.current.textContent = t.cameraMode
+      if (modeRef.current) {
+        const label =
+          t.raceMode === 'timetrial' ? 'TIME TRIAL' : t.raceMode === 'freedrive' ? 'FREE DRIVE' : t.raceMode === 'career' ? 'CAREER' : 'GT RACE'
+        if (modeRef.current.textContent !== label) modeRef.current.textContent = label
+      }
+      if (pbChipRef.current) {
+        pbChipRef.current.classList.toggle(
+          'is-on',
+          t.phase === 'racing' && t.bestLap != null && (personalBest == null || t.bestLap < personalBest - 0.0005),
+        )
+      }
+
       for (let i = 0; i < t.mapCars.length; i++) {
         const el = mapRefs.current[i]
         if (!el) continue
-        el.setAttribute('cx', t.mapCars[i].x.toFixed(2))
-        el.setAttribute('cy', t.mapCars[i].y.toFixed(2))
-        if (t.mapCars[i].isPlayer && playerHaloRef.current) {
-          playerHaloRef.current.setAttribute('cx', t.mapCars[i].x.toFixed(2))
-          playerHaloRef.current.setAttribute('cy', t.mapCars[i].y.toFixed(2))
+        const c = t.mapCars[i]
+        el.setAttribute('cx', c.x.toFixed(2))
+        el.setAttribute('cy', c.y.toFixed(2))
+        el.style.display = c.isPlayer || isRace ? '' : 'none'
+        if (c.isPlayer && playerHaloRef.current) {
+          playerHaloRef.current.setAttribute('cx', c.x.toFixed(2))
+          playerHaloRef.current.setAttribute('cy', c.y.toFixed(2))
         }
       }
 
-      // session flag chip
-      const flag = t.offTrack ? 'OFF TRACK' : t.wrongWay ? 'WRONG WAY' : t.slip > 0.62 ? 'SLIDING' : t.finalLap ? 'FINAL LAP' : 'GRIP OK'
-      if (flagRef.current && flag !== lastFlag) {
-        flagRef.current.textContent = flag
-        flagRef.current.classList.toggle('is-warn', flag !== 'GRIP OK')
-        lastFlag = flag
+      // contextual warnings
+      const warn =
+        t.phase === 'racing' && t.wrongWay ? 'WRONG WAY' : t.phase === 'racing' && t.offTrack ? 'OFF TRACK' : t.finalLap && t.lap === t.laps ? 'FINAL LAP' : ''
+      if (warnRef.current && warnTextRef.current) {
+        if (warn !== lastFlag) {
+          warnRef.current.classList.toggle('is-on', warn.length > 0)
+          warnRef.current.classList.toggle('is-danger', warn === 'WRONG WAY' || warn === 'OFF TRACK')
+          warnTextRef.current.textContent = warn
+          lastFlag = warn
+        }
       }
-      if (camRef.current) camRef.current.textContent = `CAM · ${t.cameraMode}`
 
-      // big centre overlay: countdown numbers and GO
+      // countdown & lights out
       const showCount = t.phase === 'countdown' && t.countdown > 0
       const showGo = t.goFlash
       const big = bigRef.current
@@ -131,12 +193,14 @@ export function Hud({ gameRef, phase, events, menuInfo, muted, isTouch, onToggle
         if (showCount) {
           big.classList.add('is-on')
           big.classList.remove('is-go')
-          if (bigKickerRef.current) bigKickerRef.current.textContent = 'GET READY'
+          if (bigKickerRef.current) {
+            const grid = isRace ? `STARTING GRID · P${t.position} / ${t.totalCars}` : t.raceMode === 'timetrial' ? 'TIME TRIAL · OUT LAP' : 'FREE DRIVE · OPEN TRACK'
+            bigKickerRef.current.textContent = grid
+          }
           bigTextRef.current.textContent = String(t.countdown)
           if (lastCount !== t.countdown) {
             lastCount = t.countdown
-            restartPop(bigTextRef.current)
-            lastPop = performance.now()
+            pop(bigTextRef.current)
           }
         } else if (showGo) {
           big.classList.add('is-on', 'is-go')
@@ -145,8 +209,8 @@ export function Hud({ gameRef, phase, events, menuInfo, muted, isTouch, onToggle
           if (!lastGo) {
             lastGo = true
             lastCount = -1
-            restartPop(bigTextRef.current)
-            lastPop = performance.now()
+            pop(bigTextRef.current)
+            goTimerRef.current = performance.now()
           }
         } else {
           big.classList.remove('is-on', 'is-go')
@@ -154,255 +218,237 @@ export function Hud({ gameRef, phase, events, menuInfo, muted, isTouch, onToggle
           lastCount = -1
         }
       }
-      void lastPop
-
-      if (wrongRef.current) wrongRef.current.classList.toggle('is-on', t.phase === 'racing' && t.wrongWay)
-
-      const off = t.phase === 'racing' && (t.offTrack || t.wrongWay)
-      if (hintRef.current) hintRef.current.classList.toggle('is-on', off)
-      if (hintTextRef.current && off) {
-        const text = t.wrongWay ? 'Wrong way' : t.offTrack ? 'Off track' : ''
-        const next = isTouch ? `${text} · use RESET` : `${text} · reset to track`
-        if (hintTextRef.current.textContent !== next) hintTextRef.current.textContent = next
-      }
+      lastLapShown = t.lastLap != null ? formatTime(t.lastLap) : ''
+      void lastLapShown
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
-  }, [gameRef, isTouch])
+  }, [gameRef, personalBest])
 
   const mapCars = gameRef.current?.getTelemetry().mapCars ?? []
   const playerCar = mapCars.find((c) => c.isPlayer)
   const aiCars = mapCars.map((c, i) => ({ c, i })).filter(({ c }) => !c.isPlayer)
 
   return (
-    <div className="hud" role="region" aria-label="Race telemetry">
-      <div className="hud__top">
-        <div className="cut hud-tower">
-          <div className="cut__in hud-tower__in">
-            <div className="hud-cell">
-              <div className="hud-label">Position</div>
-              <div className="hud-big-row">
-                <span className="hud-pos__p">P</span>
-                <span className="hud-pos__num tnum" ref={posRef}>
-                  7
-                </span>
-                <span className="hud-pos__of tnum">/7</span>
-              </div>
-            </div>
-            <div className="hud-cell">
-              <div className="hud-label">Lap</div>
-              <div className="hud-big-row">
-                <span className="hud-lap__num tnum" ref={lapRef}>
-                  1
-                </span>
-                <span className="hud-lap__of tnum">
-                  /<span ref={lapsRef}>3</span>
-                </span>
-              </div>
-            </div>
+    <div
+      className={`hud hud--${hudMode}${mirror ? ' hud--mirror' : ''}${events.length ? ' hud--events' : ''}`}
+      role="region"
+      aria-label="Race HUD"
+    >
+      {/* top-left race information */}
+      <div className="hud-info">
+        <div className="hud-info__row">
+          <div className="hud-pos" ref={posBoxRef}>
+            <span className="hud-pos__p">P</span>
+            <span className="hud-pos__num tnum" ref={posRef}>
+              7
+            </span>
+            <span className="hud-pos__of tnum" ref={posOfRef}>
+              /7
+            </span>
+          </div>
+          <div className="hud-lap" ref={lapBoxRef}>
+            <span className="hud-label">LAP</span>
+            <span className="hud-lap__num tnum" ref={lapRef}>
+              1
+            </span>
+            <span className="hud-lap__of tnum">
+              /<span ref={lapsRef}>3</span>
+            </span>
           </div>
         </div>
-
-        <div className="cut hud-timing">
-          <div className="cut__in hud-timing__in">
-            <div className="hud-label">Race Time</div>
-            <div className="hud-timing__time tnum" ref={raceTimeRef}>
-              0:00.000
-            </div>
-            <div className="hud-timing__sub tnum">
-              <span>
-                LAP<b ref={lapTimeRef}>0:00.000</b>
-              </span>
-              <span className="is-gold">
-                BEST<b ref={bestRef}>–:––.–––</b>
-              </span>
-            </div>
-          </div>
+        <div className="hud-clock tnum" ref={raceTimeRef}>
+          0:00.000
         </div>
+        <div className="hud-subline tnum">
+          <span>
+            LAP <b ref={lapTimeRef}>0:00.000</b>
+          </span>
+          <span className="hud-subline__best">
+            BEST <b ref={bestRef}>–:––.–––</b>
+          </span>
+          <span className="hud-pb" ref={pbChipRef}>
+            PB
+          </span>
+        </div>
+      </div>
 
-        <div className="hud-right">
-          <div className="hud-utils">
-            <button type="button" className="icon-btn" onClick={onCamera} aria-label="Change camera view" title="Camera (C)">
-              <Camera aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={onToggleMute}
-              aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-              aria-pressed={muted}
-              title="Mute (M)"
-            >
-              {muted ? <VolumeX aria-hidden="true" /> : <Volume2 aria-hidden="true" />}
-            </button>
-            {phase !== 'finished' ? (
-              <button type="button" className="icon-btn" onClick={onPause} aria-label="Pause race" title="Pause (Esc)">
-                <Pause aria-hidden="true" />
-              </button>
-            ) : null}
-          </div>
-          <div className="cut hud-map" aria-hidden="true">
-            <div className="cut__in hud-map__in">
-              <svg viewBox="-3 -3 106 106">
-                <polyline
-                  points={polyline}
-                  fill="none"
-                  stroke="rgba(242,239,233,0.16)"
-                  strokeWidth="4.6"
-                  strokeLinejoin="round"
-                  strokeLinecap="round"
-                />
-                <polyline
-                  points={polyline}
-                  fill="none"
-                  stroke="rgba(242,239,233,0.6)"
-                  strokeWidth="1.05"
-                  strokeLinejoin="round"
-                  strokeLinecap="round"
-                />
-                {startPoint ? <circle cx={startPoint[0]} cy={startPoint[1]} r="1.5" fill="var(--fg)" /> : null}
-                {aiCars.map(({ c, i }) => (
+      {/* top-right telemetry-only block */}
+      {hudMode === 'telemetry' ? (
+        <div className="hud-side">
+          <div className="hud-mapbox">
+            <svg viewBox="-3 -3 106 106" aria-hidden="true">
+              <polyline
+                points={polyline}
+                fill="none"
+                stroke="rgba(244,245,246,0.1)"
+                strokeWidth="4.4"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+              />
+              <polyline
+                points={polyline}
+                fill="none"
+                stroke="rgba(244,245,246,0.55)"
+                strokeWidth="1"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+              />
+              {startPoint ? <circle cx={startPoint[0]} cy={startPoint[1]} r="1.4" fill="var(--fg)" /> : null}
+              {aiCars.map(({ c, i }) => (
+                <circle key={c.id} ref={(el) => { mapRefs.current[i] = el }} r="2" fill="var(--fg)" stroke="rgba(7,8,10,0.9)" strokeWidth="0.7" />
+              ))}
+              {playerCar ? (
+                <>
+                  <circle ref={playerHaloRef} cx={playerCar.x} cy={playerCar.y} r="5.4" fill="none" stroke="rgba(225,6,0,0.55)" strokeWidth="0.8" />
                   <circle
-                    key={c.id}
                     ref={(el) => {
-                      mapRefs.current[i] = el
+                      for (let i = 0; i < mapCars.length; i++) if (mapCars[i].isPlayer) mapRefs.current[i] = el
                     }}
-                    r="1.95"
-                    fill="var(--fg)"
-                    stroke="rgba(7,8,10,0.9)"
-                    strokeWidth="0.7"
+                    cx={playerCar.x}
+                    cy={playerCar.y}
+                    r="2.9"
+                    fill="var(--accent)"
+                    stroke="rgba(7,8,10,0.95)"
+                    strokeWidth="0.9"
                   />
-                ))}
-                {playerCar ? (
-                  <>
-                    <circle ref={playerHaloRef} cx={playerCar.x} cy={playerCar.y} r="5.2" fill="none" stroke="rgba(255,74,28,0.4)" strokeWidth="0.7" />
-                    <circle
-                      ref={(el) => {
-                        for (let i = 0; i < mapCars.length; i++) if (mapCars[i].isPlayer) mapRefs.current[i] = el
-                      }}
-                      cx={playerCar.x}
-                      cy={playerCar.y}
-                      r="2.9"
-                      fill="var(--accent)"
-                      stroke="rgba(7,8,10,0.95)"
-                      strokeWidth="0.9"
-                    />
-                  </>
-                ) : null}
-              </svg>
-              <div className="hud-map__foot">
-                <span>Vale Circuit</span>
-                <span ref={camRef}>CAM · CHASE</span>
-              </div>
+                </>
+              ) : null}
+            </svg>
+            <div className="hud-mapbox__foot tnum">
+              <span ref={modeRef}>GT RACE</span>
+              <span>
+                CAM · <span ref={camRef}>CHASE</span>
+              </span>
             </div>
+          </div>
+
+          <div className="hud-gaps tnum" ref={gapBoxRef}>
+            <div>
+              <span>AHEAD</span>
+              <b ref={gapAheadRef}>—</b>
+            </div>
+            <div>
+              <span>BEHIND</span>
+              <b ref={gapBehindRef}>—</b>
+            </div>
+          </div>
+
+          <div className="hud-times tnum">
+            <div>
+              <span>LAST LAP</span>
+              <b ref={lastLapRef}>–:––.–––</b>
+            </div>
+            <div>
+              <span>SESSION BEST</span>
+              <b ref={sessionRef}>–:––.–––</b>
+            </div>
+            <div>
+              <span>SESSION</span>
+              <b>{setup.mode === 'freedrive' ? 'OPEN' : `${setup.weather.toUpperCase()} · ${setup.timeOfDay.toUpperCase()}`}</b>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* bottom-right instrument cluster */}
+      <div className="hud-cluster" aria-hidden="true">
+        <div className="hud-rpm">
+          {Array.from({ length: RPM_SEGMENTS }).map((_, i) => (
+            <span
+              key={i}
+              ref={(el) => {
+                rpmRefs.current[i] = el
+              }}
+              className={`hud-rpm__seg${i >= RPM_SEGMENTS - 4 ? ' is-red' : ''}`}
+            />
+          ))}
+        </div>
+        <div className="hud-cluster__main">
+          <div className="hud-gear">
+            <div className="hud-gear__box" ref={gearBoxRef}>
+              <span className="tnum" ref={gearRef}>
+                1
+              </span>
+            </div>
+            <span className="hud-label">GEAR</span>
+          </div>
+          <div className="hud-speed">
+            <span className="hud-speed__num tnum" ref={speedRef}>
+              0
+            </span>
+            <span className="hud-speed__unit">
+              <b>KM/H</b>
+            </span>
           </div>
         </div>
       </div>
 
-      <div className="hud-events" aria-live="polite">
-        {events.slice(-2).map((ev) => (
-          <div className={`cut hud-event hud-event--${ev.kind}${ev.tone ? ` hud-event--${ev.tone}` : ''}`} key={ev.id}>
-            <div className="cut__in hud-event__in">
-              <span className="hud-event__title">{ev.title}</span>
-              {ev.subtitle ? <span className="hud-event__sub">{ev.subtitle}</span> : null}
+      {/* bottom-left telemetry-only inputs */}
+      {hudMode === 'telemetry' ? (
+        <div className="hud-inputs" aria-hidden="true">
+          <div className="hud-pedals">
+            <div className="hud-pedal">
+              <div className="hud-pedal__track">
+                <div className="hud-pedal__fill hud-pedal__fill--throttle" ref={throttleRef} />
+              </div>
+              <span>THR</span>
             </div>
+            <div className="hud-pedal">
+              <div className="hud-pedal__track">
+                <div className="hud-pedal__fill hud-pedal__fill--brake" ref={brakeRef} />
+              </div>
+              <span>BRK</span>
+            </div>
+          </div>
+          <div className="hud-slip">
+            <span className="hud-label">TYRE SLIP</span>
+            <div className="hud-slip__track">
+              <i ref={slipRef} />
+            </div>
+          </div>
+          <div className="hud-steer">
+            <span className="hud-label">STEER</span>
+            <div className="hud-steer__track">
+              <i ref={steerRef} />
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* rear-view mirror overlay aligns with the scissored 3D pass */}
+      {mirror && hudMode !== 'hidden' ? <div className="hud-mirror" aria-hidden="true" /> : null}
+
+      {/* centre notifications */}
+      <div className="hud-events" aria-live="polite">
+        {events.slice(-3).map((ev) => (
+          <div className={`hud-event hud-event--${ev.tone ?? 'neutral'}`} key={ev.id}>
+            <span className="hud-event__title">{ev.title}</span>
+            {ev.subtitle ? <span className="hud-event__sub">{ev.subtitle}</span> : null}
           </div>
         ))}
       </div>
 
-      <div className="hud-big" ref={bigRef} aria-hidden="true">
+      {/* contextual warning */}
+      <div className={`hud-warn${hudMode === 'hidden' ? ' hud-warn--keep' : ''}`} ref={warnRef} role="status">
+        <span ref={warnTextRef}>WRONG WAY</span>
+      </div>
+
+      {/* countdown / lights out */}
+      <div className={`hud-big${hudMode === 'hidden' ? ' hud-big--keep' : ''}`} ref={bigRef} aria-hidden="true">
         <div className="hud-big__kicker" ref={bigKickerRef}>
-          GET READY
+          STARTING GRID
         </div>
         <div className="hud-big__text" ref={bigTextRef}>
           3
         </div>
       </div>
 
-      <div className="hud-wrong" ref={wrongRef} role="status">
-        Wrong way
-      </div>
-
-      <div className="hud-lapboard cut" aria-hidden="true">
-        <div className="cut__in hud-lapboard__in">
-          <div className="lap-row">
-            <span>Last lap</span>
-            <b ref={lastLapRef}>–:––.–––</b>
-          </div>
-          <div className="lap-row lap-row--best">
-            <span>Personal best</span>
-            <b ref={bestLapRef}>–:––.–––</b>
-          </div>
-          <div className="lap-board__sep" />
-          <div className="lap-row">
-            <span>Session best</span>
-            <b ref={sessionRef}>–:––.–––</b>
-          </div>
-        </div>
-      </div>
-
-      <div className="hud-hint" ref={hintRef}>
-        {!isTouch ? <kbd className="key">R</kbd> : null}
-        <span ref={hintTextRef}>Reset to track</span>
-      </div>
-
-      <div className="cut hud-speed" aria-hidden="true">
-        <div className="cut__in hud-speed__in">
-          <div className="rpm">
-            {Array.from({ length: RPM_SEGMENTS }).map((_, i) => (
-              <span
-                key={i}
-                ref={(el) => {
-                  rpmRefs.current[i] = el
-                }}
-                className={`rpm__seg${i >= RPM_SEGMENTS - 4 ? ' is-red' : ''}`}
-              />
-            ))}
-          </div>
-          <div className="hud-speed__main">
-            <div className="hud-speed__gear">
-              <div className="gear-box" ref={gearBoxRef}>
-                <span className="tnum" ref={gearRef}>
-                  1
-                </span>
-              </div>
-              <span className="hud-label">Gear</span>
-            </div>
-            <div className="hud-speed__digits">
-              <span className="hud-speed__num tnum" ref={speedRef}>
-                0
-              </span>
-              <span className="hud-speed__unit">
-                <b>KM/H</b>
-                speed
-              </span>
-            </div>
-          </div>
-          <div className="hud-speed__inputs">
-            <div className="pedal">
-              <div className="pedal__head">
-                <span>Throttle</span>
-                <span>W</span>
-              </div>
-              <div className="pedal__track">
-                <div className="pedal__fill" ref={throttleRef} />
-              </div>
-            </div>
-            <div className="pedal pedal--brake">
-              <div className="pedal__head">
-                <span>Brake</span>
-                <span>S</span>
-              </div>
-              <div className="pedal__track">
-                <div className="pedal__fill" ref={brakeRef} />
-              </div>
-            </div>
-            <span className="hud-speed__flag" ref={flagRef}>
-              GRIP OK
-            </span>
-          </div>
-        </div>
-      </div>
+      {isTouch && phase !== 'finished' ? (
+        <button type="button" className="hud-pause-btn" onClick={onPause} aria-label="Pause race">
+          <Pause aria-hidden="true" size={16} />
+        </button>
+      ) : null}
     </div>
   )
 }

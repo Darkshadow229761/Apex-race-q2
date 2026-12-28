@@ -7,7 +7,6 @@ import {
   AI_DRIVERS,
   DIFFICULTY_META,
   DRIVERS,
-  PLAYER_DRIVER,
   clamp,
   formatTime,
   lerp,
@@ -15,6 +14,24 @@ import {
   type CameraMode,
   type DriverConfig,
 } from './config'
+import {
+  DEFAULT_CAR_ID,
+  PLAYER_BASE_TUNING,
+  getCar,
+  getPaint,
+  getPlayerConfig,
+  getTrack,
+  type TrackSpec,
+} from './catalog'
+import {
+  DEFAULT_BINDINGS,
+  GRAPHICS_PRESETS,
+  type AudioSettings,
+  type DrivingSettings,
+  type GameSettings,
+  type GraphicsSettings,
+  type KeyBindings,
+} from './settings'
 import { Environment } from './Environment'
 import { ParticleSystem, type EmitOptions } from './Particles'
 import { PostFX } from './PostFX'
@@ -77,9 +94,33 @@ export class RaceGame {
   private readonly debris: ParticleSystem
   private readonly flame: ParticleSystem
 
-  setup: RaceSetup = { difficulty: 'pro', laps: 3 }
+  setup!: RaceSetup
   phase: RacePhase = 'menu'
   paused = false
+  private trackSpec: TrackSpec
+  private playerCarId = DEFAULT_CAR_ID
+  private playerPaintId = ''
+  private aiActive = true
+  private bindings: KeyBindings = { ...DEFAULT_BINDINGS }
+  private gamepadEnabled = true
+  private padPrev: boolean[] = []
+  private driving: DrivingSettings = {
+    transmission: 'auto',
+    abs: true,
+    tractionControl: true,
+    stabilityControl: true,
+    steeringSensitivity: 1,
+    brakeSensitivity: 1,
+  }
+  private gfx: GraphicsSettings = { ...GRAPHICS_PRESETS.high }
+  private fpsLimit = 0
+  private fpsAcc = 0
+  private aniso = 4
+  private photoMode = false
+  private debugFrames = 0
+  private debugRaw = false
+  private mirrorEnabled = false
+  private rearCam = new THREE.PerspectiveCamera(46, 2.6, 0.3, 700)
   private phaseTime = 0
   private raceTime = 0
   private aiClock = 0
@@ -136,9 +177,31 @@ export class RaceGame {
   private circleA: THREE.Vector3[] = [new THREE.Vector3(), new THREE.Vector3()]
   private circleB: THREE.Vector3[] = [new THREE.Vector3(), new THREE.Vector3()]
 
-  constructor(canvas: HTMLCanvasElement, callbacks: RaceCallbacks) {
+  constructor(canvas: HTMLCanvasElement, callbacks: RaceCallbacks, options?: { trackId?: string }) {
     this.canvas = canvas
     this.callbacks = callbacks
+    this.trackSpec = getTrack(options?.trackId)
+    this.setup = {
+      difficulty: 'pro',
+      laps: 3,
+      mode: 'race',
+      carId: DEFAULT_CAR_ID,
+      paintId: getCar(DEFAULT_CAR_ID).paints[0].id,
+      trackId: this.trackSpec.id,
+      weather: 'clear',
+      timeOfDay: 'golden',
+      camera: 'CHASE',
+      assists: {
+        transmission: 'auto',
+        abs: true,
+        tractionControl: true,
+        stabilityControl: true,
+        steeringSensitivity: 1,
+        brakeSensitivity: 1,
+      },
+    }
+    this.playerCarId = this.setup.carId
+    this.playerPaintId = this.setup.paintId
 
     const coarse = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
     const small = typeof window !== 'undefined' && window.innerWidth < 860
@@ -155,7 +218,7 @@ export class RaceGame {
     this.renderer.toneMappingExposure = 0.92
 
     this.scene = new THREE.Scene()
-    this.track = new Track()
+    this.track = new Track(this.trackSpec.points, this.trackSpec.scale)
 
     this.env = new Environment(this.scene, this.renderer, this.track, {
       high: this.qualityHigh,
@@ -166,9 +229,10 @@ export class RaceGame {
     this.rig = new CameraRig(window.innerWidth / Math.max(1, window.innerHeight))
 
     // ---- create the player first, then six independent opponents ----
-    const playerVisual = createCarVisual(PLAYER_DRIVER, 8)
+    const playerConfig = getPlayerConfig(this.playerCarId, this.playerPaintId)
+    const playerVisual = createCarVisual(playerConfig, 8)
     this.scene.add(playerVisual.root)
-    this.player = new Vehicle(PLAYER_DRIVER, playerVisual, true)
+    this.player = new Vehicle(playerConfig, playerVisual, true)
     this.player.tuning = { ...AUTO_DRIVER_TUNING }
     this.vehicles.push(this.player)
 
@@ -214,6 +278,7 @@ export class RaceGame {
 
     this.telemetry = {
       phase: 'menu',
+      raceMode: 'race',
       speedKmh: 0,
       gear: 1,
       rpm: 1100,
@@ -277,8 +342,10 @@ export class RaceGame {
 
   getMenuInfo(): MenuInfo {
     return {
-      trackName: 'VALE CIRCUIT',
-      location: 'LIGURIA · ITALIA',
+      trackId: this.trackSpec.id,
+      trackName: this.trackSpec.name,
+      trackSubtitle: this.trackSpec.subtitle,
+      location: this.trackSpec.location,
       lengthKm: this.track.length / 1000,
       corners: this.track.cornerCount,
       mapPoints: this.track.mapPoints,
@@ -290,6 +357,153 @@ export class RaceGame {
         color: '#' + new THREE.Color(d.livery.primary).getHexString(),
         isPlayer: !!d.isPlayer,
       })),
+    }
+  }
+
+  getTrackSpec(): TrackSpec {
+    return this.trackSpec
+  }
+
+  getCameraMode(): CameraMode {
+    return this.rig.mode
+  }
+
+  setCameraMode(mode: CameraMode) {
+    this.rig.setMode(mode)
+    this.telemetry.cameraMode = mode
+  }
+
+  enableAudio() {
+    this.audio.unlock()
+  }
+
+  /* ---------------- car & showcase ---------------- */
+
+  private applyPlayerCar(carId: string, paintId: string): boolean {
+    const car = getCar(carId)
+    const paint = getPaint(car, paintId)
+    if (this.playerCarId === car.id && this.playerPaintId === paint.id) return false
+    this.playerCarId = car.id
+    this.playerPaintId = paint.id
+    const cfg = getPlayerConfig(car.id, paint.id)
+    this.scene.remove(this.player.visual.root)
+    this.player.visual = createCarVisual(cfg, this.aniso)
+    this.player.config = cfg
+    this.scene.add(this.player.visual.root)
+    this.applyTunings(this.setup.difficulty)
+    return true
+  }
+
+  /** Update the car displayed in the menu showcase (and the player car for the next race). */
+  setShowcaseCar(carId: string, paintId: string) {
+    if (!this.applyPlayerCar(carId, paintId)) return
+    if (this.phase === 'menu') this.placeOnGrid()
+  }
+
+  /** Live atmosphere preview while browsing track / weather / time options. */
+  setAtmosphere(weather: string, timeOfDay: string) {
+    this.env.applyAtmosphere(timeOfDay, weather)
+  }
+
+  /* ---------------- settings application ---------------- */
+
+  applySettings(s: GameSettings) {
+    this.applyGraphics(s.graphics)
+    this.applyDriving(s.driving)
+    this.setAudioVolumes(s.audio)
+    this.setBindings(s.controls.bindings)
+    this.gamepadEnabled = s.controls.gamepadEnabled
+    this.mirrorEnabled = s.ui.rearViewMirror
+  }
+
+  applyGraphics(g: GraphicsSettings) {
+    this.gfx = { ...g }
+    this.fpsLimit = Math.max(0, g.fpsLimit)
+    this.env.setShadowQuality(g.shadowQuality)
+    this.env.setReflections(g.reflections)
+    this.env.setDrawDistance(g.drawDistance)
+    this.postfx.setOptions({
+      ambientOcclusion: g.ambientOcclusion,
+      bloom: g.bloom,
+      antiAliasing: g.antiAliasing,
+    })
+    const aniso = g.textureQuality === 'low' ? 1 : 4
+    if (aniso !== this.aniso) {
+      this.aniso = aniso
+      this.scene.traverse((obj) => {
+        const mesh = obj as THREE.Mesh
+        if (!mesh.isMesh || !mesh.material) return
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+        for (const mat of mats) {
+          for (const key of Object.keys(mat)) {
+            const val = (mat as unknown as Record<string, unknown>)[key]
+            if (val instanceof THREE.Texture) val.anisotropy = aniso
+          }
+          mat.needsUpdate = true
+        }
+      })
+    }
+    this.rig.camera.far = 1500 + 4700 * clamp(g.drawDistance, 0.4, 1.4)
+    this.rig.camera.updateProjectionMatrix()
+    this.resize(this.resizeW, this.resizeH)
+  }
+
+  applyDriving(d: DrivingSettings) {
+    this.driving = { ...d }
+    this.player.assists = {
+      abs: d.abs,
+      tractionControl: d.tractionControl,
+      stabilityControl: d.stabilityControl,
+      transmission: d.transmission,
+    }
+  }
+
+  setAudioVolumes(a: AudioSettings) {
+    this.audio.setVolumes({
+      master: a.master,
+      engine: a.engine,
+      fx: 1,
+      ambient: a.ambient,
+      tires: a.tires,
+      collisions: a.collisions,
+      music: a.music,
+    })
+  }
+
+  setBindings(b: KeyBindings) {
+    this.bindings = { ...b }
+  }
+
+  setMirrorEnabled(enabled: boolean) {
+    this.mirrorEnabled = enabled
+  }
+
+  /* ---------------- photo mode ---------------- */
+
+  setPhotoMode(on: boolean) {
+    this.photoMode = on
+    this.rig.setPhotoMode(on)
+    this.audio.setPaused(on || this.paused)
+  }
+
+  orbitPhoto(dYaw: number, dPitch: number) {
+    this.rig.orbitPhoto(dYaw, dPitch)
+  }
+
+  zoomPhoto(delta: number) {
+    this.rig.zoomPhoto(delta)
+  }
+
+  capturePhoto(): string | null {
+    if (!this.photoMode) return null
+    this.rig.update(0.016, 'racing', this.player, { speedNorm: 0 })
+    this.env.update(0, this.phaseTime, this.player.pos, this.rig.camera)
+    this.postfx.setMotionBlur(0)
+    this.postfx.render(0, this.rig.camera)
+    try {
+      return this.renderer.domElement.toDataURL('image/png')
+    } catch {
+      return null
     }
   }
 
@@ -317,7 +531,11 @@ export class RaceGame {
 
   startRace(setup: RaceSetup) {
     this.audio.unlock()
-    this.setup = { difficulty: setup.difficulty, laps: setup.laps }
+    this.audio.setMenuMusic(false)
+    this.photoMode = false
+    this.rig.setPhotoMode(false)
+    this.rig.photoMode = false
+    this.setup = { ...setup, assists: { ...setup.assists } }
     this.raceCounter++
     this.paused = false
     this.audio.setPaused(false)
@@ -340,18 +558,34 @@ export class RaceGame {
     this.keys.clear()
     this.touch = { left: false, right: false, throttle: false, brake: false, handbrake: false }
 
+    this.aiActive = setup.mode === 'race' || setup.mode === 'career'
+    if (!this.aiActive) this.setup.laps = 99
+    this.applyPlayerCar(setup.carId, setup.paintId)
+    this.applyDriving(setup.assists)
+    this.env.applyAtmosphere(setup.timeOfDay, setup.weather)
+    this.rig.setMode(setup.camera)
+    this.telemetry.cameraMode = setup.camera
     this.applyTunings(setup.difficulty)
     this.placeOnGrid()
-    this.ais.forEach(({ driver, vehicle }, i) => {
-      driver.prepareRace(setup.difficulty, 7001 + this.raceCounter * 131 + i * 977)
-      vehicle.position = i + 1
-    })
-    this.player.position = this.vehicles.length
+
+    for (const { vehicle } of this.ais) vehicle.visual.root.visible = this.aiActive
+    if (this.aiActive) {
+      this.ais.forEach(({ driver, vehicle }, i) => {
+        driver.prepareRace(setup.difficulty, 7001 + this.raceCounter * 131 + i * 977)
+        vehicle.position = i + 1
+      })
+      this.player.position = this.vehicles.length
+    } else {
+      // solo sessions start from pole with the grid hidden
+      this.player.resetAt(this.track, 0)
+      this.player.position = 1
+    }
     this.scenery.setStartLights(0)
     this.skid.clear()
     this.lastOrderIds = this.computeOrder().map((v) => v.id)
     this.lastPlayerPosition = this.player.position
     this.rig.beginCountdown()
+    this.rig.setMode(setup.camera)
     this.callbacks.onPhase('countdown')
   }
 
@@ -361,7 +595,10 @@ export class RaceGame {
 
   quitToMenu() {
     this.paused = false
+    this.photoMode = false
+    this.rig.setPhotoMode(false)
     this.audio.setPaused(false)
+    this.audio.setMenuMusic(true)
     this.callbacks.onPause?.(false)
     this.phase = 'menu'
     this.phaseTime = 0
@@ -372,8 +609,11 @@ export class RaceGame {
     this.skid.clear()
     this.keys.clear()
     this.touch = { left: false, right: false, throttle: false, brake: false, handbrake: false }
+    for (const { vehicle } of this.ais) vehicle.visual.root.visible = true
+    this.aiActive = true
     this.placeOnGrid()
     this.player.position = 7
+    this.rig.setMode('CHASE')
     this.callbacks.onPhase('menu')
   }
 
@@ -381,6 +621,10 @@ export class RaceGame {
     if (this.phase !== 'racing' && this.phase !== 'countdown' && this.phase !== 'finished') return
     if (paused && this.phase === 'finished') return
     if (this.paused === paused) return
+    if (paused && this.photoMode) {
+      this.photoMode = false
+      this.rig.setPhotoMode(false)
+    }
     this.paused = paused
     this.audio.setPaused(paused)
     this.callbacks.onPause?.(paused)
@@ -416,7 +660,7 @@ export class RaceGame {
     this.resizeH = h
     const cap = this.qualityHigh ? 1.35 : 1.0
     const base = Math.min(window.devicePixelRatio || 1, cap)
-    const dpr = Math.max(0.7, base * this.resolutionScale())
+    const dpr = Math.max(0.5, base * this.resolutionScale())
     this.pixelRatio = dpr
     this.renderer.setPixelRatio(dpr)
     this.renderer.setSize(w, h, false)
@@ -425,7 +669,8 @@ export class RaceGame {
   }
 
   private resolutionScale() {
-    return [1, 0.86, 0.74, 0.64][Math.min(this.adaptiveStep, 3)]
+    const adaptive = [1, 0.86, 0.74, 0.64][Math.min(this.adaptiveStep, 3)]
+    return adaptive * clamp(this.gfx.resolutionScale, 0.4, 1.2)
   }
 
   dispose() {
@@ -436,12 +681,9 @@ export class RaceGame {
     window.removeEventListener('blur', this.onBlur)
     document.removeEventListener('visibilitychange', this.onVisibility)
     this.audio.dispose()
+    // Do not force-lose the context: React may re-use the same canvas element on remount
+    // (StrictMode double effects, track switches), and a lost context cannot render again.
     this.renderer.dispose()
-    try {
-      this.renderer.forceContextLoss()
-    } catch {
-      /* noop */
-    }
   }
 
   /* ================================================================ */
@@ -450,7 +692,16 @@ export class RaceGame {
 
   private applyTunings(difficulty: RaceSetup['difficulty']) {
     const d = DIFFICULTY_META[difficulty]
-    this.player.tuning = { ...AUTO_DRIVER_TUNING }
+    const car = getCar(this.playerCarId)
+    this.player.tuning = {
+      engineAccel: PLAYER_BASE_TUNING.engineAccel * car.tuning.accel,
+      maxSpeed: PLAYER_BASE_TUNING.maxSpeed * car.tuning.speed,
+      maxKmh: PLAYER_BASE_TUNING.maxSpeed * car.tuning.speed * 3.6,
+      gripScale: PLAYER_BASE_TUNING.gripScale * car.tuning.grip,
+      brakeScale: PLAYER_BASE_TUNING.brakeScale * car.tuning.brake,
+      steerRate: PLAYER_BASE_TUNING.steerRate * car.tuning.steer,
+      reverseMax: 11,
+    }
     for (const { vehicle } of this.ais) {
       const cfg = vehicle.config.ai
       vehicle.tuning = {
@@ -489,9 +740,11 @@ export class RaceGame {
       return
     }
     this.keys.add(e.code)
-    if (this.paused) return
-    if (e.code === 'KeyC') this.cycleCamera()
-    if (e.code === 'KeyR' && this.phase === 'racing') this.resetPlayer()
+    if (this.paused || this.photoMode) return
+    if (e.code === this.bindings.camera) this.cycleCamera()
+    if (e.code === this.bindings.reset && this.phase === 'racing') this.resetPlayer()
+    if (e.code === this.bindings.shiftUp) this.player.shift(1)
+    if (e.code === this.bindings.shiftDown) this.player.shift(-1)
   }
 
   resetPlayer() {
@@ -521,14 +774,52 @@ export class RaceGame {
   private readPlayerInput() {
     const k = this.keys
     const t = this.touch
-    const steer = (k.has('KeyD') || k.has('ArrowRight') || t.right ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') || t.left ? 1 : 0)
-    const throttle = k.has('KeyW') || k.has('ArrowUp') || t.throttle ? 1 : 0
-    const brake = k.has('KeyS') || k.has('ArrowDown') || t.brake ? 1 : 0
-    const handbrake = k.has('Space') || t.handbrake ? 1 : 0
-    this.player.input.throttle = throttle
-    this.player.input.brake = brake
-    this.player.input.steer = steer
+    const b = this.bindings
+    let steer = (k.has(b.steerRight) ? 1 : 0) - (k.has(b.steerLeft) ? 1 : 0)
+    let throttle = k.has(b.throttle) ? 1 : 0
+    let brake = k.has(b.brake) ? 1 : 0
+    let handbrake = k.has(b.handbrake) ? 1 : 0
+
+    const pad = this.readGamepad()
+    if (pad) {
+      steer = clamp(steer + pad.steer, -1, 1)
+      throttle = Math.max(throttle, pad.throttle)
+      brake = Math.max(brake, pad.brake)
+      if (pad.handbrake) handbrake = 1
+    }
+
+    this.player.input.throttle = clamp(throttle, 0, 1)
+    this.player.input.brake = clamp(brake * this.driving.brakeSensitivity, 0, 1)
+    this.player.input.steer = clamp(steer * this.driving.steeringSensitivity, -1, 1)
     this.player.input.handbrake = this.phase === 'racing' ? handbrake : 0
+  }
+
+  private readGamepad() {
+    if (!this.gamepadEnabled || typeof navigator === 'undefined' || !navigator.getGamepads) return null
+    let pad: Gamepad | null = null
+    for (const p of navigator.getGamepads()) {
+      if (p && p.connected) {
+        pad = p
+        break
+      }
+    }
+    if (!pad) return null
+    const edge = (i: number) => {
+      const cur = !!pad!.buttons[i]?.pressed
+      const prev = this.padPrev[i] ?? false
+      this.padPrev[i] = cur
+      return cur && !prev
+    }
+    if (edge(1)) this.cycleCamera()
+    if (edge(2) && this.phase === 'racing') this.resetPlayer()
+    if (edge(5)) this.player.shift(1)
+    if (edge(4)) this.player.shift(-1)
+    return {
+      steer: Math.abs(pad.axes[0] ?? 0) > 0.08 ? (pad.axes[0] ?? 0) : 0,
+      throttle: pad.buttons[7]?.value ?? 0,
+      brake: pad.buttons[6]?.value ?? 0,
+      handbrake: !!pad.buttons[0]?.pressed,
+    }
   }
 
   /* ================================================================ */
@@ -539,14 +830,83 @@ export class RaceGame {
     if (!this.running) return
     this.raf = requestAnimationFrame(this.frame)
     const rawDt = this.clock.getDelta()
-    const dt = Math.min(0.05, Math.max(0.0001, rawDt))
+    let dt = Math.min(0.05, Math.max(0.0001, rawDt))
+    if (this.fpsLimit > 0) {
+      this.fpsAcc += rawDt
+      if (this.fpsAcc < 1 / this.fpsLimit - 0.0005) return
+      dt = Math.min(0.05, Math.max(0.001, this.fpsAcc))
+      this.fpsAcc = 0
+    }
     if (this.paused) {
       this.postfx.render(0, this.rig.camera)
       return
     }
+    if (this.photoMode) {
+      this.rig.update(dt, this.phase === 'finished' ? 'finished' : 'racing', this.player, { speedNorm: 0 })
+      this.env.update(dt, this.phaseTime, this.player.pos, this.rig.camera)
+      this.updateParticles(dt)
+      this.postfx.setMotionBlur(0)
+      this.postfx.render(dt, this.rig.camera)
+      return
+    }
     this.update(dt)
-    this.postfx.render(dt, this.rig.camera)
+    const speedNorm = clamp(Math.abs(this.player.vLong) / this.player.tuning.maxSpeed, 0, 1)
+    this.postfx.setMotionBlur(this.gfx.motionBlur && this.phase === 'racing' ? speedNorm * speedNorm * 0.95 : 0)
+    if (this.debugRaw) {
+      this.renderer.render(this.scene, this.rig.camera)
+    } else {
+      this.postfx.render(dt, this.rig.camera)
+    }
+    if (this.debugFrames < 3) {
+      this.debugFrames++
+      console.log(
+        '[v0] frame',
+        this.debugFrames,
+        'calls',
+        this.renderer.info.render.calls,
+        'tris',
+        this.renderer.info.render.triangles,
+        'cam',
+        this.rig.camera.position.toArray().map((n) => Math.round(n)),
+        'phase',
+        this.phase,
+        'children',
+        this.scene.children.length,
+        'size',
+        this.renderer.domElement.width,
+        this.renderer.domElement.height,
+      )
+    }
+    if (this.mirrorEnabled && (this.phase === 'racing' || this.phase === 'countdown')) this.renderMirror()
     this.trackPerformance(rawDt)
+  }
+
+  /** Optional rear-view mirror, drawn as a scissored pass on the main canvas. */
+  private renderMirror() {
+    const r = this.renderer
+    const cw = this.canvas.clientWidth
+    const ch = this.canvas.clientHeight
+    if (cw < 40 || ch < 40) return
+    const mw = Math.round(cw * (cw < 720 ? 0.36 : 0.2))
+    const mh = Math.round(mw / 2.6)
+    const mx = Math.round((cw - mw) / 2)
+    const topPx = Math.round(ch * 0.026)
+    const my = ch - mh - topPx
+    const p = this.player
+    p.localToWorld(0, 1.06, -0.35, this.tmpA)
+    this.rearCam.position.copy(this.tmpA)
+    this.rearCam.up.set(0, 1, 0)
+    p.localToWorld(0, 0.85, -16, this.tmpB)
+    this.rearCam.lookAt(this.tmpB)
+    this.rearCam.aspect = mw / mh
+    this.rearCam.updateProjectionMatrix()
+    r.setScissorTest(true)
+    r.setViewport(mx, my, mw, mh)
+    r.setScissor(mx, my, mw, mh)
+    r.clearDepth()
+    r.render(this.scene, this.rearCam)
+    r.setScissorTest(false)
+    r.setViewport(0, 0, cw, ch)
   }
 
   private trackPerformance(rawDt: number) {
@@ -590,6 +950,7 @@ export class RaceGame {
 
   private updateMenu(dt: number) {
     this.phaseTime += dt
+    this.audio.setMenuMusic(true)
     this.readPlayerInput()
     this.player.input.throttle = 0
     this.player.input.brake = 0
@@ -618,13 +979,17 @@ export class RaceGame {
     this.readPlayerInput()
 
     // rev the engine, car stays clamped on the grid
-    this.ais.forEach(({ vehicle }) => {
-      vehicle.input.throttle = 0
-      vehicle.input.brake = 1
-      vehicle.input.steer = 0
-      vehicle.input.handbrake = 1
-    })
-    for (const v of this.vehicles) v.step(dt, this.track, true)
+    if (this.aiActive) {
+      this.ais.forEach(({ vehicle }) => {
+        vehicle.input.throttle = 0
+        vehicle.input.brake = 1
+        vehicle.input.steer = 0
+        vehicle.input.handbrake = 1
+      })
+    }
+    for (const v of this.vehicles) {
+      if (v.isPlayer || this.aiActive) v.step(dt, this.track, true)
+    }
 
     // F1-style light pods fill up one by one, then hold before lights out
     const stage = t < 0.55 ? 0 : Math.min(5, Math.floor((t - 0.55) / 0.56) + 1)
@@ -695,15 +1060,18 @@ export class RaceGame {
         this.raceTime += step
       }
       this.aiClock += step
-      const ctx = { player: this.player, vehicles: this.vehicles, raceTime: this.aiClock, greenTime: 0 }
-      for (const ai of this.ais) ai.driver.update(step, ctx)
+      if (this.aiActive) {
+        const ctx = { player: this.player, vehicles: this.vehicles, raceTime: this.aiClock, greenTime: 0 }
+        for (const ai of this.ais) ai.driver.update(step, ctx)
+      }
       if (this.phase === 'finished') this.finishedAutopilot(step)
 
       for (const v of this.vehicles) {
+        if (!v.isPlayer && !this.aiActive) continue
         const res = v.step(step, this.track, false)
         if (res.wallImpact > 2.6) this.onWallImpact(v, res)
       }
-      this.resolveCarCollisions()
+      if (this.aiActive) this.resolveCarCollisions()
       if (this.phase === 'racing') this.processLapLogic()
       this.accumulator -= step
       steps++
@@ -757,6 +1125,7 @@ export class RaceGame {
         v.lapTimes.push(lapTime)
         const prevBest = v.bestLap
         if (prevBest == null || lapTime < prevBest) v.bestLap = lapTime
+        if (v === this.player) this.callbacks.onLap?.(v.lap, lapTime, prevBest == null || lapTime < prevBest)
         const prevSession = this.sessionBest
         if (this.sessionBest == null || lapTime < this.sessionBest) {
           this.sessionBest = lapTime
@@ -786,6 +1155,7 @@ export class RaceGame {
   }
 
   private computeOrder() {
+    if (!this.aiActive) return [this.player]
     return [...this.vehicles].sort((a, b) => {
       if (a.finished !== b.finished) return a.finished ? -1 : 1
       if (a.finished && b.finished) {
@@ -888,6 +1258,7 @@ export class RaceGame {
       status: e.estimated ? 'CLASSIFIED' : 'FINISHED',
     }))
     const playerRow = rows.find((r) => r.isPlayer)!
+    const car = getCar(this.playerCarId)
     return {
       rows,
       playerPosition: playerRow.position,
@@ -898,7 +1269,15 @@ export class RaceGame {
       fastestLap: fastest,
       topSpeed: Math.round(this.player.topSpeed),
       gapToWinner: playerRow.gap,
-      setup: { ...this.setup },
+      setup: { ...this.setup, assists: { ...this.setup.assists } },
+      playerLaps: [...this.player.lapTimes],
+      trackId: this.trackSpec.id,
+      trackName: this.trackSpec.name,
+      trackLocation: this.trackSpec.location,
+      mode: this.setup.mode,
+      carName: car.name,
+      carManufacturer: car.manufacturer,
+      totalCars: rows.length,
     }
   }
 
@@ -1082,6 +1461,7 @@ export class RaceGame {
     const p = this.player.pos
     for (let vi = 0; vi < this.vehicles.length; vi++) {
       const v = this.vehicles[vi]
+      if (!v.isPlayer && !this.aiActive) continue
       const acc = this.fxAcc[vi]
       const near = v.pos.distanceToSquared(p) < 105 * 105
       const speed = Math.abs(v.vLong)
@@ -1296,13 +1676,14 @@ export class RaceGame {
     const t = this.telemetry
     const p = this.player
     const L = this.track.length
-    const laps = this.setup.laps
+    const laps = this.aiActive ? this.setup.laps : 0
     const order = this.order.length ? this.order : this.computeOrder()
     const idx = order.indexOf(p)
     const ahead = idx > 0 ? order[idx - 1] : null
     const behind = idx >= 0 && idx < order.length - 1 ? order[idx + 1] : null
 
     t.phase = this.phase
+    t.raceMode = this.setup.mode
     t.speedKmh = Math.max(0, p.kmh)
     t.gear = p.gear
     t.rpm = p.rpm
@@ -1310,11 +1691,11 @@ export class RaceGame {
     t.brake = p.input.brake
     t.steerInput = p.input.steer
     t.handbrake = p.handbrakeAmt
-    t.lap = Math.min(laps, p.lap + 1)
+    t.lap = laps > 0 ? Math.min(laps, p.lap + 1) : p.lap + 1
     t.laps = laps
     t.completedLaps = p.lap
     t.position = p.position
-    t.totalCars = this.vehicles.length
+    t.totalCars = this.aiActive ? this.vehicles.length : 1
     t.raceTime = this.raceTime
     t.lapTime = this.phase === 'racing' ? Math.max(0, this.raceTime - p.lapStart) : 0
     t.lastLap = p.lastLap
@@ -1326,7 +1707,7 @@ export class RaceGame {
     t.wrongWay = this.phase === 'racing' && p.wrongWayTimer > 1.0
     t.topSpeed = p.topSpeed
     t.resetCooldown = p.resetCooldown
-    t.finalLap = this.phase === 'racing' && p.lap === laps - 1
+    t.finalLap = this.aiActive && this.phase === 'racing' && p.lap === laps - 1
     t.goFlash = this.phase === 'racing' && this.raceTime < 0.95
     t.countdown = this.phase === 'countdown' ? (this.phaseTime < 1.65 ? 3 : this.phaseTime < 2.75 ? 2 : this.phaseTime < 3.85 ? 1 : 0) : 0
 

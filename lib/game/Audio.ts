@@ -15,6 +15,10 @@ export interface AudioVolumes {
   master: number
   engine: number
   fx: number
+  ambient: number
+  tires: number
+  collisions: number
+  music: number
 }
 
 /**
@@ -43,8 +47,10 @@ export class RaceAudio {
   private lastGear = 1
   private paused = false
   private muted = false
-  private volumes: AudioVolumes = { master: 0.6, engine: 0.85, fx: 0.85 }
+  private volumes: AudioVolumes = { master: 0.65, engine: 0.9, fx: 0.85, ambient: 0.7, tires: 0.85, collisions: 0.9, music: 0.35 }
   private lastPopup = 0
+  private musicGain: GainNode | null = null
+  private menuMusicOn = false
 
   get ready() {
     return this.ctx !== null
@@ -282,6 +288,52 @@ export class RaceAudio {
       slow.start()
       this.crowdGain = gain
     }
+
+    /* ---------------- menu ambience pad ---------------- */
+    {
+      const music = ctx.createGain()
+      music.gain.value = this.menuMusicOn ? this.volumes.music : 0
+      music.connect(master)
+      this.musicGain = music
+      const padFilter = ctx.createBiquadFilter()
+      padFilter.type = 'lowpass'
+      padFilter.frequency.value = 480
+      padFilter.Q.value = 0.5
+      padFilter.connect(music)
+      const notes: [OscillatorType, number, number][] = [
+        ['triangle', 55, 0],
+        ['sawtooth', 82.41, 0.09],
+        ['triangle', 110, 0.04],
+        ['sawtooth', 164.81, 0.03],
+      ]
+      notes.forEach(([type, freq, gainValue], i) => {
+        const osc = ctx.createOscillator()
+        osc.type = type
+        osc.frequency.value = freq
+        osc.detune.value = (i - 1.5) * 5
+        const g = ctx.createGain()
+        g.gain.value = 0.11 / (1 + i * 0.35)
+        osc.connect(g)
+        g.connect(padFilter)
+        osc.start()
+        void gainValue
+      })
+      const lfo = ctx.createOscillator()
+      lfo.type = 'sine'
+      lfo.frequency.value = 0.055
+      const lfoGain = ctx.createGain()
+      lfoGain.gain.value = 170
+      lfo.connect(lfoGain)
+      lfoGain.connect(padFilter.frequency)
+      lfo.start()
+    }
+  }
+
+  /** Toggle the quiet ambient pad that plays while browsing menus. */
+  setMenuMusic(active: boolean) {
+    this.menuMusicOn = active
+    if (!this.ctx || !this.musicGain) return
+    this.musicGain.gain.setTargetAtTime(active ? this.volumes.music : 0, this.ctx.currentTime, 0.4)
   }
 
   setVolumes(v: Partial<AudioVolumes>) {
@@ -291,6 +343,7 @@ export class RaceAudio {
     this.master.gain.setTargetAtTime(this.muted ? 0 : this.volumes.master, now, 0.05)
     this.engineBus.gain.setTargetAtTime(this.volumes.engine, now, 0.05)
     this.fxBus.gain.setTargetAtTime(this.volumes.fx, now, 0.05)
+    if (this.musicGain) this.musicGain.gain.setTargetAtTime(this.menuMusicOn ? this.volumes.music : 0, now, 0.2)
   }
 
   setMuted(muted: boolean) {
@@ -338,12 +391,17 @@ export class RaceAudio {
     if (this.exhaustGain) this.exhaustGain.gain.setTargetAtTime(running ? 0.1 + throttle * 0.16 + rpmNorm * 0.08 : 0.05, now, 0.06)
     if (this.intakeGain) this.intakeGain.gain.setTargetAtTime(running ? throttle * (0.04 + rpmNorm * 0.12) : 0, now, 0.05)
 
-    const tireTarget = running ? clamp(s.slip - 0.24, 0, 1) * (s.offTrack ? 0.3 : 0.3) : 0
-    this.tireGain.gain.setTargetAtTime(tireTarget * 0.75, now, 0.04)
-    this.rimGain.gain.setTargetAtTime(tireTarget * 0.16, now, 0.05)
+    const tireTarget = running ? clamp(s.slip - 0.24, 0, 1) * 0.3 : 0
+    this.tireGain.gain.setTargetAtTime(tireTarget * 0.75 * this.volumes.tires, now, 0.04)
+    this.rimGain.gain.setTargetAtTime(tireTarget * 0.16 * this.volumes.tires, now, 0.05)
     this.rimOsc.frequency.setTargetAtTime(760 + rpmNorm * 420 + clamp(s.slip, 0, 1) * 180, now, 0.08)
-    this.windGain.gain.setTargetAtTime(running ? speedNorm * speedNorm * 0.14 : 0, now, 0.08)
-    this.gravelGain.gain.setTargetAtTime(running && s.offTrack ? clamp(s.speedKmh / 90, 0, 1) * 0.24 : 0, now, 0.05)
+    this.windGain.gain.setTargetAtTime(running ? speedNorm * speedNorm * 0.14 * this.volumes.ambient : 0, now, 0.08)
+    this.gravelGain.gain.setTargetAtTime(
+      running && s.offTrack ? clamp(s.speedKmh / 90, 0, 1) * 0.24 * this.volumes.ambient : 0,
+      now,
+      0.05,
+    )
+    if (this.crowdGain) this.crowdGain.gain.setTargetAtTime(this.paused ? 0.008 : 0.018 * this.volumes.ambient, now, 0.2)
     void engineTarget
 
     // gear-shift pop + overrun crackle
@@ -455,7 +513,7 @@ export class RaceAudio {
     const ctx = this.ctx
     if (!ctx) return
     const now = ctx.currentTime
-    const power = clamp(intensity / 14, 0.15, 1)
+    const power = clamp(intensity / 14, 0.15, 1) * this.volumes.collisions
     const osc = ctx.createOscillator()
     osc.type = 'sine'
     osc.frequency.setValueAtTime(96, now)

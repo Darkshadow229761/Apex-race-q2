@@ -18,18 +18,19 @@ const manrope = Manrope({
 })
 
 export const metadata: Metadata = {
-  title: 'APEX//RACING — Vale Circuit GT Challenge',
+  title: 'APEX//RACING — GT Racing Simulator',
   description:
-    'APEX//RACING is a cinematic 3D circuit racing game: seven factory sports cars, six independent AI rivals and the golden-hour Vale Circuit. Chase the perfect lap.',
+    'APEX//RACING is a cinematic 3D GT racing simulator by Aayushmaan Shah: ten grand touring cars, four Ligurian circuits, six independent AI rivals, career championship, time trial, free drive, garage and photo mode.',
   applicationName: 'APEX//RACING',
-  generator: 'v0.app',
-  keywords: ['racing game', '3D racing', 'motorsport', 'Three.js', 'APEX Racing', 'Vale Circuit'],
+  authors: [{ name: 'Aayushmaan Shah' }],
+  creator: 'Aayushmaan Shah',
+  keywords: ['racing game', 'GT racing', 'simulator', 'motorsport', 'Three.js', 'APEX Racing'],
   icons: {
     icon: [{ url: '/apex-icon.svg', type: 'image/svg+xml' }],
   },
   openGraph: {
-    title: 'APEX//RACING — Vale Circuit GT Challenge',
-    description: 'Seven cars. One technical Italian circuit at golden hour. Chase the perfect lap.',
+    title: 'APEX//RACING — GT Racing Simulator',
+    description: 'Ten cars. Four circuits. One championship. Created and developed by Aayushmaan Shah.',
     type: 'website',
   },
 }

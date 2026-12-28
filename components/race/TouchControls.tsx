@@ -55,43 +55,41 @@ export function TouchControls({ gameRef }: TouchControlsProps) {
 
   return (
     <div className="touch" aria-label="Touch driving controls">
-      <div className="touch__cluster">
+      <div className="touch__steer">
         <button
           type="button"
-          className={`touch-pad touch-pad--steer${down.left ? ' is-down' : ''}`}
+          className={`touch-btn touch-btn--steer${down.left ? ' is-down' : ''}`}
           aria-label="Steer left"
           aria-pressed={down.left}
           {...bind('left')}
         >
-          <ArrowLeft aria-hidden="true" strokeWidth={2.2} />
-          <span className="sr-only">Steer left</span>
+          <ArrowLeft aria-hidden="true" strokeWidth={2.2} size={26} />
         </button>
         <button
           type="button"
-          className={`touch-pad touch-pad--steer${down.right ? ' is-down' : ''}`}
+          className={`touch-btn touch-btn--steer${down.right ? ' is-down' : ''}`}
           aria-label="Steer right"
           aria-pressed={down.right}
           {...bind('right')}
         >
-          <ArrowRight aria-hidden="true" strokeWidth={2.2} />
-          <span className="sr-only">Steer right</span>
+          <ArrowRight aria-hidden="true" strokeWidth={2.2} size={26} />
         </button>
       </div>
 
       <div className="touch__pedals">
-        <div className="touch__mini-row">
+        <div className="touch__utility">
           <button
             type="button"
-            className={`touch-mini${down.handbrake ? ' is-down' : ''}`}
+            className={`touch-chip${down.handbrake ? ' is-down' : ''}`}
             aria-label="Handbrake"
             aria-pressed={down.handbrake}
             {...bind('handbrake')}
           >
-            Drift
+            DRIFT
           </button>
           <button
             type="button"
-            className="touch-mini"
+            className="touch-chip"
             aria-label="Reset car to the track"
             onPointerDown={(e) => {
               e.preventDefault()
@@ -99,29 +97,29 @@ export function TouchControls({ gameRef }: TouchControlsProps) {
             }}
             onContextMenu={(e) => e.preventDefault()}
           >
-            <RotateCcw aria-hidden="true" size={13} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 5 }} />
-            Reset
+            <RotateCcw aria-hidden="true" size={13} />
+            RESET
           </button>
         </div>
         <button
           type="button"
-          className={`touch-pad touch-pad--brake${down.brake ? ' is-down' : ''}`}
+          className={`touch-btn touch-btn--brake${down.brake ? ' is-down' : ''}`}
           aria-label="Brake"
           aria-pressed={down.brake}
           {...bind('brake')}
         >
-          <ArrowDown aria-hidden="true" strokeWidth={2.2} />
-          <span className="touch-pad__label">Brake</span>
+          <ArrowDown aria-hidden="true" strokeWidth={2.2} size={24} />
+          <span>BRAKE</span>
         </button>
         <button
           type="button"
-          className={`touch-pad touch-pad--throttle${down.throttle ? ' is-down' : ''}`}
+          className={`touch-btn touch-btn--throttle${down.throttle ? ' is-down' : ''}`}
           aria-label="Throttle"
           aria-pressed={down.throttle}
           {...bind('throttle')}
         >
-          <ArrowUp aria-hidden="true" strokeWidth={2.4} />
-          <span className="touch-pad__label">Gas</span>
+          <ArrowUp aria-hidden="true" strokeWidth={2.4} size={26} />
+          <span>GAS</span>
         </button>
       </div>
     </div>

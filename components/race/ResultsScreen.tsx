@@ -1,19 +1,42 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
-import { ChevronRight, RotateCcw } from 'lucide-react'
+import { ChevronRight, RotateCcw, Wrench } from 'lucide-react'
 import { DIFFICULTY_META, formatGap, formatTime } from '@/lib/game/config'
+import { TIME_OPTIONS, WEATHER_OPTIONS } from '@/lib/game/catalog'
+import type { StandingRow } from '@/lib/game/progress'
 import type { RaceResults } from '@/lib/game/types'
 
 interface ResultsScreenProps {
   results: RaceResults
+  personalBest: number | null
+  isNewPersonalBest: boolean
+  careerStandings?: StandingRow[] | null
+  careerRoundLabel?: string | null
+  careerComplete?: boolean
+  hasNextRace: boolean
+  nextLabel?: string
   onRestart: () => void
+  onNextRace: () => void
+  onGarage: () => void
   onMenu: () => void
 }
 
-export function ResultsScreen({ results, onRestart, onMenu }: ResultsScreenProps) {
+export function ResultsScreen({
+  results,
+  personalBest,
+  isNewPersonalBest,
+  careerStandings,
+  careerRoundLabel,
+  careerComplete,
+  hasNextRace,
+  nextLabel = 'NEXT RACE',
+  onRestart,
+  onNextRace,
+  onGarage,
+  onMenu,
+}: ResultsScreenProps) {
   const againRef = useRef<HTMLButtonElement>(null)
-
   useEffect(() => {
     againRef.current?.focus()
   }, [])
@@ -21,130 +44,208 @@ export function ResultsScreen({ results, onRestart, onMenu }: ResultsScreenProps
   const pos = results.playerPosition
   const win = pos === 1
   const podium = pos <= 3
-  const headline = win ? 'Victory' : podium ? 'Podium' : 'Finish'
+  const headline = win ? 'VICTORY' : podium ? 'PODIUM FINISH' : 'RACE COMPLETE'
   const diff = DIFFICULTY_META[results.difficulty]
   const fastest = results.fastestLap
+  const bestLap = results.bestLap
+  const laps = results.playerLaps
+  const weather = WEATHER_OPTIONS.find((w) => w.id === results.setup.weather)?.label ?? results.setup.weather
+  const tod = TIME_OPTIONS.find((t) => t.id === results.setup.timeOfDay)?.label ?? results.setup.timeOfDay
 
   return (
     <div className="results-overlay" role="presentation">
       <div className="results" role="dialog" aria-modal="true" aria-labelledby="results-title">
-        <div className="results__head">
+        <header className="results__head">
           <div>
-            <p className="kicker kicker--muted">Race complete · Vale Circuit</p>
-            <h2 className={`results__headline${win ? ' is-win' : ''}`} id="results-title">
+            <p className="kicker">
+              {results.trackName} · {results.trackLocation} · {results.laps} LAPS
+            </p>
+            <h2 className={`results__headline${win ? ' is-win' : podium ? ' is-podium' : ''}`} id="results-title">
               <em>P{pos}</em> {headline}
             </h2>
+            <p className="results__sub">
+              {results.carManufacturer} {results.carName} · {diff.label} AI · {weather} · {tod}
+              {careerRoundLabel ? ` · ${careerRoundLabel}` : ''}
+            </p>
           </div>
           <div className="results__meta">
-            <b>
-              {results.laps} Laps · {diff.label}
-            </b>
-            <span>GT Challenge · Round 01</span>
+            <span className="results__meta-pos tnum">
+              P{pos}
+              <small>/{results.totalCars}</small>
+            </span>
+            <span>{pos === 1 ? 'WINNER' : `${formatGap(results.gapToWinner)} OFF THE WIN`}</span>
           </div>
-        </div>
+        </header>
 
         <div className="results__stats">
           <div className="rstat">
-            <div className="rstat__k">Your time</div>
-            <div className="rstat__v tnum">{formatTime(results.playerTime)}</div>
-            <div className="rstat__sub">{pos === 1 ? 'Winner' : `${formatGap(results.gapToWinner)} off the win`}</div>
+            <span className="rstat__k">Total Race Time</span>
+            <b className="rstat__v tnum">{formatTime(results.playerTime)}</b>
+            <span className="rstat__sub">{pos === 1 ? 'Winning time' : `${formatGap(results.gapToWinner)} behind P1`}</span>
           </div>
           <div className="rstat">
-            <div className="rstat__k">Your best lap</div>
-            <div className={`rstat__v tnum${fastest?.isPlayer ? ' is-gold' : ''}`}>{formatTime(results.bestLap)}</div>
-            <div className="rstat__sub">{fastest?.isPlayer ? 'Fastest lap of the race' : 'Personal best'}</div>
+            <span className="rstat__k">Best Lap</span>
+            <b className={`rstat__v tnum${isNewPersonalBest ? ' is-gold' : ''}`}>{formatTime(bestLap)}</b>
+            <span className="rstat__sub">
+              {isNewPersonalBest ? 'NEW PERSONAL BEST' : personalBest != null ? `PB ${formatTime(personalBest)}` : 'Personal best'}
+            </span>
           </div>
           <div className="rstat">
-            <div className="rstat__k">Fastest lap</div>
-            <div className="rstat__v is-gold tnum">{fastest ? formatTime(fastest.time) : '—'}</div>
-            <div className="rstat__sub">{fastest ? `${fastest.driver} · ${fastest.team}` : 'No clean lap'}</div>
+            <span className="rstat__k">Fastest Lap Of Race</span>
+            <b className={`rstat__v tnum${fastest?.isPlayer ? ' is-gold' : ''}`}>{fastest ? formatTime(fastest.time) : '—'}</b>
+            <span className="rstat__sub">{fastest ? `${fastest.driver} · ${fastest.team}${fastest.isPlayer ? ' · YOU' : ''}` : 'No clean lap'}</span>
           </div>
           <div className="rstat">
-            <div className="rstat__k">Top speed</div>
-            <div className="rstat__v tnum">
-              {results.topSpeed} <span style={{ fontSize: '0.55em', letterSpacing: '0.12em' }}>KM/H</span>
-            </div>
-            <div className="rstat__sub">Your trap speed</div>
-          </div>
-        </div>
-
-        <div className="results__table-wrap">
-          <table className="rtable">
-            <caption className="sr-only">Final race classification</caption>
-            <thead>
-              <tr>
-                <th scope="col">Pos</th>
-                <th scope="col">Driver</th>
-                <th scope="col" className="hide-sm">
-                  Team
-                </th>
-                <th scope="col" className="num">
-                  Time / Gap
-                </th>
-                <th scope="col" className="num hide-sm">
-                  Best lap
-                </th>
-                <th scope="col" className="num hide-sm">
-                  Top speed
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {results.rows.map((row) => {
-                const isFastestLap = fastest != null && row.bestLap != null && Math.abs(row.bestLap - fastest.time) < 1e-6
-                return (
-                  <tr
-                    key={row.id}
-                    className={`${row.isPlayer ? 'is-player ' : ''}${row.position <= 3 ? 'is-podium' : ''}`}
-                  >
-                    <td className="rtable__pos tnum">{row.position}</td>
-                    <td>
-                      <div className="rtable__driver">
-                        <span className="rtable__chip" style={{ backgroundColor: row.color }} aria-hidden="true" />
-                        <span className="rtable__name">{row.driver}</span>
-                        <span className="rtable__num">#{row.number}</span>
-                      </div>
-                    </td>
-                    <td className="rtable__team hide-sm">{row.team}</td>
-                    <td className="num">
-                      <span className="rtable__time tnum">
-                        {row.position === 1 ? formatTime(row.totalTime) : formatGap(row.gap)}
-                      </span>
-                    </td>
-                    <td className={`num rtable__small tnum hide-sm${isFastestLap ? ' is-fastest' : ''}`}>
-                      {row.bestLap != null ? formatTime(row.bestLap) : '—'}
-                    </td>
-                    <td className="num rtable__small tnum hide-sm">{row.topSpeed} km/h</td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-
-        {fastest ? (
-          <div className="results__fastest">
-            <span>Fastest lap</span>
-            <b>
-              {fastest.driver} · {formatTime(fastest.time)}
+            <span className="rstat__k">Top Speed</span>
+            <b className="rstat__v tnum">
+              {results.topSpeed}
+              <small>KM/H</small>
             </b>
-            <span>· {fastest.team}</span>
+            <span className="rstat__sub">Your trap speed</span>
           </div>
-        ) : null}
-
-        <div className="results__actions">
-          <button type="button" className="btn-primary" onClick={onRestart} ref={againRef}>
-            <RotateCcw aria-hidden="true" size={20} strokeWidth={2.4} />
-            Race Again
-            <ChevronRight aria-hidden="true" size={22} strokeWidth={2.4} />
-          </button>
-          <button type="button" className="btn-ghost" onClick={onMenu}>
-            Main Menu
-          </button>
-          <span className="results__note">
-            Setup · {diff.label} · {results.laps} laps
-          </span>
         </div>
+
+        <div className="results__body">
+          <div className="results__left">
+            <div className="results__section-head">
+              <span>FINAL CLASSIFICATION</span>
+              <span className="tnum">{results.rows.length} CARS</span>
+            </div>
+            <div className="results__table-wrap">
+              <table className="rtable">
+                <caption className="sr-only">Final race classification</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Pos</th>
+                    <th scope="col">Driver</th>
+                    <th scope="col" className="hide-sm">
+                      Team
+                    </th>
+                    <th scope="col" className="num">
+                      Time / Gap
+                    </th>
+                    <th scope="col" className="num hide-sm">
+                      Best Lap
+                    </th>
+                    <th scope="col" className="num hide-sm">
+                      Top Speed
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {results.rows.map((row) => {
+                    const isFastest = fastest != null && row.bestLap != null && Math.abs(row.bestLap - fastest.time) < 1e-6
+                    return (
+                      <tr key={row.id} className={`${row.isPlayer ? 'is-player ' : ''}${row.position <= 3 ? 'is-podium' : ''}`}>
+                        <td className="rtable__pos tnum">{row.position}</td>
+                        <td>
+                          <div className="rtable__driver">
+                            <span className="swatch-dot" style={{ backgroundColor: row.color }} aria-hidden="true" />
+                            <span className="rtable__name">{row.driver}</span>
+                            <span className="rtable__num">#{row.number}</span>
+                            <span className="rtable__status hide-sm">{row.status}</span>
+                          </div>
+                        </td>
+                        <td className="rtable__team hide-sm">{row.team}</td>
+                        <td className="num">
+                          <span className="rtable__time tnum">
+                            {row.position === 1 ? formatTime(row.totalTime) : formatGap(row.gap)}
+                          </span>
+                        </td>
+                        <td className={`num rtable__small tnum hide-sm${isFastest ? ' is-fastest' : ''}`}>
+                          {row.bestLap != null ? formatTime(row.bestLap) : '—'}
+                        </td>
+                        <td className="num rtable__small tnum hide-sm">{row.topSpeed} km/h</td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="results__side">
+            <div className="results__section-head">
+              <span>YOUR LAPS</span>
+              <span className="tnum">{laps.length}</span>
+            </div>
+            <div className="laps-table-wrap">
+              <table className="laps-table">
+                <caption className="sr-only">Lap by lap results</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Lap</th>
+                    <th scope="col" className="num">
+                      Time
+                    </th>
+                    <th scope="col" className="num">
+                      Delta
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {laps.map((time, i) => {
+                    const isBest = bestLap != null && Math.abs(time - bestLap) < 1e-6
+                    const delta = bestLap != null ? time - bestLap : null
+                    return (
+                      <tr key={i} className={isBest ? 'is-best' : ''}>
+                        <td className="tnum">{i + 1}</td>
+                        <td className="num tnum">{formatTime(time)}</td>
+                        <td className="num tnum">
+                          {isBest ? 'BEST' : delta != null ? `+${delta.toFixed(3)}` : '—'}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                  {laps.length === 0 ? (
+                    <tr>
+                      <td colSpan={3} className="laps-table__empty">
+                        No completed laps
+                      </td>
+                    </tr>
+                  ) : null}
+                </tbody>
+              </table>
+            </div>
+
+            {careerStandings ? (
+              <div className="results__career">
+                <div className="results__section-head">
+                  <span>CHAMPIONSHIP STANDINGS</span>
+                  {careerComplete ? <span className="is-gold">SEASON COMPLETE</span> : null}
+                </div>
+                <ol className="career-mini">
+                  {careerStandings.map((row) => (
+                    <li key={row.id} className={row.isPlayer ? 'is-player' : ''}>
+                      <span className="tnum">{row.position}</span>
+                      <span className="swatch-dot" style={{ backgroundColor: row.color }} aria-hidden="true" />
+                      <span className="career-mini__name">{row.driver}</span>
+                      <b className="tnum">{row.points}</b>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            ) : null}
+          </div>
+        </div>
+
+        <footer className="results__actions">
+          <button type="button" className="btn btn--primary" onClick={onNextRace} ref={againRef} disabled={!hasNextRace}>
+            {nextLabel}
+            <ChevronRight aria-hidden="true" size={18} />
+          </button>
+          <button type="button" className="btn btn--ghost" onClick={onRestart}>
+            <RotateCcw aria-hidden="true" size={16} />
+            RESTART RACE
+          </button>
+          <button type="button" className="btn btn--ghost" onClick={onGarage}>
+            <Wrench aria-hidden="true" size={16} />
+            RETURN TO GARAGE
+          </button>
+          <button type="button" className="btn btn--ghost" onClick={onMenu}>
+            MAIN MENU
+          </button>
+        </footer>
       </div>
     </div>
   )

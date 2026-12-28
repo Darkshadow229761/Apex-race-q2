@@ -1,0 +1,265 @@
+export type QualityPreset = 'low' | 'medium' | 'high' | 'ultra' | 'custom'
+export type ShadowQuality = 'off' | 'low' | 'high'
+export type TextureQuality = 'low' | 'high'
+export type HudMode = 'minimal' | 'telemetry' | 'hidden'
+export type Transmission = 'auto' | 'manual'
+
+export interface GraphicsSettings {
+  preset: QualityPreset
+  resolutionScale: number
+  shadowQuality: ShadowQuality
+  reflections: 'low' | 'high'
+  antiAliasing: boolean
+  ambientOcclusion: boolean
+  motionBlur: boolean
+  bloom: boolean
+  drawDistance: number
+  textureQuality: TextureQuality
+  fpsLimit: number
+}
+
+export interface DrivingSettings {
+  transmission: Transmission
+  abs: boolean
+  tractionControl: boolean
+  stabilityControl: boolean
+  steeringSensitivity: number
+  brakeSensitivity: number
+}
+
+export interface AudioSettings {
+  master: number
+  engine: number
+  ambient: number
+  tires: number
+  collisions: number
+  music: number
+}
+
+export type ControlAction =
+  | 'throttle'
+  | 'brake'
+  | 'steerLeft'
+  | 'steerRight'
+  | 'handbrake'
+  | 'shiftUp'
+  | 'shiftDown'
+  | 'camera'
+  | 'reset'
+  | 'pause'
+  | 'hudMode'
+  | 'photoMode'
+
+export type KeyBindings = Record<ControlAction, string>
+
+export interface ControlSettings {
+  bindings: KeyBindings
+  gamepadEnabled: boolean
+}
+
+export interface InterfaceSettings {
+  hudMode: HudMode
+  rearViewMirror: boolean
+}
+
+export interface GameSettings {
+  graphics: GraphicsSettings
+  driving: DrivingSettings
+  audio: AudioSettings
+  controls: ControlSettings
+  ui: InterfaceSettings
+}
+
+export const GRAPHICS_PRESETS: Record<Exclude<QualityPreset, 'custom'>, GraphicsSettings> = {
+  low: {
+    preset: 'low',
+    resolutionScale: 0.65,
+    shadowQuality: 'off',
+    reflections: 'low',
+    antiAliasing: false,
+    ambientOcclusion: false,
+    motionBlur: false,
+    bloom: false,
+    drawDistance: 0.65,
+    textureQuality: 'low',
+    fpsLimit: 60,
+  },
+  medium: {
+    preset: 'medium',
+    resolutionScale: 0.8,
+    shadowQuality: 'low',
+    reflections: 'low',
+    antiAliasing: true,
+    ambientOcclusion: false,
+    motionBlur: false,
+    bloom: true,
+    drawDistance: 0.85,
+    textureQuality: 'high',
+    fpsLimit: 60,
+  },
+  high: {
+    preset: 'high',
+    resolutionScale: 1,
+    shadowQuality: 'high',
+    reflections: 'high',
+    antiAliasing: true,
+    ambientOcclusion: true,
+    motionBlur: false,
+    bloom: true,
+    drawDistance: 1,
+    textureQuality: 'high',
+    fpsLimit: 0,
+  },
+  ultra: {
+    preset: 'ultra',
+    resolutionScale: 1,
+    shadowQuality: 'high',
+    reflections: 'high',
+    antiAliasing: true,
+    ambientOcclusion: true,
+    motionBlur: true,
+    bloom: true,
+    drawDistance: 1.25,
+    textureQuality: 'high',
+    fpsLimit: 0,
+  },
+}
+
+export const DEFAULT_BINDINGS: KeyBindings = {
+  throttle: 'KeyW',
+  brake: 'KeyS',
+  steerLeft: 'KeyA',
+  steerRight: 'KeyD',
+  handbrake: 'Space',
+  shiftUp: 'KeyE',
+  shiftDown: 'KeyQ',
+  camera: 'KeyC',
+  reset: 'KeyR',
+  pause: 'Escape',
+  hudMode: 'KeyH',
+  photoMode: 'KeyF',
+}
+
+export const CONTROL_ACTIONS: { id: ControlAction; label: string; group: 'driving' | 'session' }[] = [
+  { id: 'throttle', label: 'Throttle', group: 'driving' },
+  { id: 'brake', label: 'Brake / Reverse', group: 'driving' },
+  { id: 'steerLeft', label: 'Steer Left', group: 'driving' },
+  { id: 'steerRight', label: 'Steer Right', group: 'driving' },
+  { id: 'handbrake', label: 'Handbrake', group: 'driving' },
+  { id: 'shiftUp', label: 'Shift Up (manual)', group: 'driving' },
+  { id: 'shiftDown', label: 'Shift Down (manual)', group: 'driving' },
+  { id: 'camera', label: 'Change Camera', group: 'session' },
+  { id: 'reset', label: 'Reset To Track', group: 'session' },
+  { id: 'hudMode', label: 'Cycle HUD Mode', group: 'session' },
+  { id: 'photoMode', label: 'Photo Mode', group: 'session' },
+  { id: 'pause', label: 'Pause Race', group: 'session' },
+]
+
+export const DEFAULT_SETTINGS: GameSettings = {
+  graphics: { ...GRAPHICS_PRESETS.high },
+  driving: {
+    transmission: 'auto',
+    abs: true,
+    tractionControl: true,
+    stabilityControl: true,
+    steeringSensitivity: 1,
+    brakeSensitivity: 1,
+  },
+  audio: {
+    master: 0.65,
+    engine: 0.9,
+    ambient: 0.7,
+    tires: 0.85,
+    collisions: 0.9,
+    music: 0.35,
+  },
+  controls: {
+    bindings: { ...DEFAULT_BINDINGS },
+    gamepadEnabled: true,
+  },
+  ui: {
+    hudMode: 'minimal',
+    rearViewMirror: false,
+  },
+}
+
+const STORAGE_KEY = 'apex.settings.v1'
+
+function mergeSettings(raw: Partial<GameSettings> | null | undefined): GameSettings {
+  const r = raw ?? {}
+  return {
+    graphics: { ...DEFAULT_SETTINGS.graphics, ...(r.graphics ?? {}), preset: r.graphics?.preset ?? DEFAULT_SETTINGS.graphics.preset },
+    driving: { ...DEFAULT_SETTINGS.driving, ...(r.driving ?? {}) },
+    audio: { ...DEFAULT_SETTINGS.audio, ...(r.audio ?? {}) },
+    controls: {
+      bindings: { ...DEFAULT_BINDINGS, ...(r.controls?.bindings ?? {}) },
+      gamepadEnabled: r.controls?.gamepadEnabled ?? DEFAULT_SETTINGS.controls.gamepadEnabled,
+    },
+    ui: { ...DEFAULT_SETTINGS.ui, ...(r.ui ?? {}) },
+  }
+}
+
+export function loadSettings(): GameSettings {
+  if (typeof window === 'undefined') return mergeSettings(null)
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY)
+    if (!raw) return mergeSettings(null)
+    return mergeSettings(JSON.parse(raw) as Partial<GameSettings>)
+  } catch {
+    return mergeSettings(null)
+  }
+}
+
+export function saveSettings(settings: GameSettings): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(settings))
+  } catch {
+    /* storage unavailable — settings stay in memory */
+  }
+}
+
+export function applyGraphicsPreset(settings: GameSettings, preset: Exclude<QualityPreset, 'custom'>): GameSettings {
+  return { ...settings, graphics: { ...GRAPHICS_PRESETS[preset] } }
+}
+
+/** Marks a graphics tweak as custom while keeping the edited value. */
+export function updateGraphics(settings: GameSettings, patch: Partial<GraphicsSettings>): GameSettings {
+  return { ...settings, graphics: { ...settings.graphics, ...patch, preset: 'custom' } }
+}
+
+export function keyLabel(code: string): string {
+  if (!code) return '—'
+  if (code.startsWith('Key')) return code.slice(3)
+  if (code.startsWith('Digit')) return code.slice(5)
+  if (code.startsWith('Numpad')) return `NUM ${code.slice(6)}`
+  const map: Record<string, string> = {
+    Space: 'SPACE',
+    Escape: 'ESC',
+    Enter: 'ENTER',
+    Tab: 'TAB',
+    Backspace: 'BKSP',
+    ShiftLeft: 'L-SHIFT',
+    ShiftRight: 'R-SHIFT',
+    ControlLeft: 'L-CTRL',
+    ControlRight: 'R-CTRL',
+    AltLeft: 'L-ALT',
+    AltRight: 'R-ALT',
+    ArrowUp: 'UP',
+    ArrowDown: 'DOWN',
+    ArrowLeft: 'LEFT',
+    ArrowRight: 'RIGHT',
+    Minus: '-',
+    Equal: '=',
+    BracketLeft: '[',
+    BracketRight: ']',
+    Semicolon: ';',
+    Quote: "'",
+    Comma: ',',
+    Period: '.',
+    Slash: '/',
+    Backslash: '\\',
+    Backquote: '`',
+  }
+  return map[code] ?? code.toUpperCase()
+}

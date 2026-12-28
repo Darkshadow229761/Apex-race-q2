@@ -5,8 +5,16 @@ export const TRACK_NAME = 'VALE CIRCUIT'
 export const TRACK_LOCATION = 'LIGURIA · ITALIA'
 export const TOTAL_CARS = 7
 export const LAP_OPTIONS = [3, 5] as const
-export const CAMERA_MODES = ['CHASE', 'CLOSE', 'HOOD', 'BUMPER'] as const
+export const CAMERA_MODES = ['CHASE', 'CLOSE', 'HOOD', 'BUMPER', 'COCKPIT', 'CINEMATIC'] as const
 export type CameraMode = (typeof CAMERA_MODES)[number]
+export const CAMERA_META: Record<CameraMode, { label: string; blurb: string }> = {
+  CHASE: { label: 'CHASE', blurb: 'Third-person TV chase' },
+  CLOSE: { label: 'CLOSE CHASE', blurb: 'Tight rear follow' },
+  HOOD: { label: 'HOOD', blurb: 'Bonnet-mounted camera' },
+  BUMPER: { label: 'BUMPER', blurb: 'Front bumper cam' },
+  COCKPIT: { label: 'COCKPIT', blurb: 'Driver eye-line view' },
+  CINEMATIC: { label: 'CINEMATIC', blurb: 'Floating broadcast cam' },
+}
 export type Difficulty = 'rookie' | 'pro' | 'ace'
 
 export const DIFFICULTY_META: Record<
@@ -328,7 +336,10 @@ export const DRIVERS: DriverConfig[] = [
 export const PLAYER_DRIVER = DRIVERS[0]
 export const AI_DRIVERS = DRIVERS.filter((d) => !d.isPlayer)
 
-/** Control points of the circuit centreline in metres, before WORLD_SCALE. Increasing index = race direction. */
+/**
+ * Control points of the circuit centreline as [x, z, elevation] in metres, before WORLD_SCALE.
+ * Increasing index = race direction. Track.ts converts these into Y-up world positions.
+ */
 export const TRACK_CONTROL_POINTS: [number, number, number][] = [
   [0, 0, 1.5],
   [0, 40, 1.5],

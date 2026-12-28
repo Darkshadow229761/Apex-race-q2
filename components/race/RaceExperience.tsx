@@ -1,20 +1,111 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ChevronRight, RotateCcw } from 'lucide-react'
+import { RotateCcw } from 'lucide-react'
+import { formatTime, type CameraMode } from '@/lib/game/config'
+import {
+  DEFAULT_CAR_ID,
+  DEFAULT_TRACK_ID,
+  getCar,
+  getPaint,
+  getTrack,
+  nextTrackId,
+} from '@/lib/game/catalog'
+import {
+  DEFAULT_CAREER,
+  CAREER_ROUNDS,
+  applyCareerResult,
+  careerStandings,
+  getTrackBest,
+  loadCareer,
+  loadPersonalBests,
+  recordTrackBest,
+  resetCareer,
+  saveCareer,
+  type CareerState,
+  type StandingRow,
+} from '@/lib/game/progress'
+import { DEFAULT_SETTINGS, GRAPHICS_PRESETS, loadSettings, saveSettings, type GameSettings, type HudMode } from '@/lib/game/settings'
+import type {
+  MenuInfo,
+  RaceAssists,
+  RaceEvent as RaceFeedEvent,
+  RaceMode,
+  RacePhase,
+  RaceResults,
+  RaceSetup,
+} from '@/lib/game/types'
 import type { RaceGame } from '@/lib/game/RaceGame'
-import type { MenuInfo, RaceEvent as RaceFeedEvent, RacePhase, RaceResults, RaceSetup } from '@/lib/game/types'
 import { Brand } from './Brand'
+import { CareerScreen } from './CareerScreen'
+import { CreditsScreen } from './CreditsScreen'
+import { GarageScreen } from './GarageScreen'
 import { Hud } from './Hud'
-import { MenuScreen } from './MenuScreen'
-import { PauseOverlay, type VolumeState } from './PauseOverlay'
+import { MainMenu, type MainDestination } from './MainMenu'
+import { PauseMenu } from './PauseMenu'
+import { PhotoOverlay } from './PhotoOverlay'
+import { RacePrepScreen } from './RacePrepScreen'
 import { ResultsScreen } from './ResultsScreen'
+import type { SettingsTab } from './SettingsPanel'
+import { SettingsScreen } from './SettingsScreen'
 import { TouchControls } from './TouchControls'
+import { TrackScreen } from './TrackScreen'
 
-const DEFAULT_SETUP: RaceSetup = { difficulty: 'pro', laps: 3 }
-const DEFAULT_VOLUMES: VolumeState = { master: 0.6, engine: 0.85, fx: 0.85 }
+type Screen = 'menu' | 'career' | 'garage' | 'tracks' | 'prep' | 'settings' | 'credits'
 
-function LoadingOverlay({ error }: { error: string | null }) {
+const SETUP_KEY = 'apex.setup.v1'
+const DEFAULT_ASSISTS: RaceAssists = {
+  transmission: 'auto',
+  abs: true,
+  tractionControl: true,
+  stabilityControl: true,
+  steeringSensitivity: 1,
+  brakeSensitivity: 1,
+}
+
+function buildDefaultSetup(): RaceSetup {
+  return {
+    difficulty: 'pro',
+    laps: 3,
+    mode: 'race',
+    carId: DEFAULT_CAR_ID,
+    paintId: getCar(DEFAULT_CAR_ID).paints[0].id,
+    trackId: DEFAULT_TRACK_ID,
+    weather: 'clear',
+    timeOfDay: 'golden',
+    camera: 'CHASE',
+    assists: { ...DEFAULT_ASSISTS },
+  }
+}
+
+function loadSetup(): RaceSetup {
+  const base = buildDefaultSetup()
+  if (typeof window === 'undefined') return base
+  try {
+    const raw = window.localStorage.getItem(SETUP_KEY)
+    if (!raw) return base
+    const s = JSON.parse(raw) as Partial<RaceSetup>
+    const car = getCar(s.carId)
+    const mode: RaceMode = s.mode === 'timetrial' || s.mode === 'freedrive' ? s.mode : 'race'
+    return {
+      ...base,
+      difficulty: s.difficulty === 'rookie' || s.difficulty === 'ace' || s.difficulty === 'pro' ? s.difficulty : base.difficulty,
+      laps: typeof s.laps === 'number' && s.laps > 0 ? s.laps : base.laps,
+      mode,
+      carId: car.id,
+      paintId: getPaint(car, s.paintId).id,
+      trackId: getTrack(s.trackId).id,
+      weather: s.weather === 'overcast' || s.weather === 'mist' || s.weather === 'clear' ? s.weather : base.weather,
+      timeOfDay: s.timeOfDay === 'dawn' || s.timeOfDay === 'day' || s.timeOfDay === 'dusk' || s.timeOfDay === 'golden' ? s.timeOfDay : base.timeOfDay,
+      camera: s.camera ?? 'CHASE',
+      assists: { ...DEFAULT_ASSISTS, ...(s.assists ?? {}) },
+    }
+  } catch {
+    return base
+  }
+}
+
+function LoadingOverlay({ error, trackName }: { error: string | null; trackName: string }) {
   return (
     <div className="loading" role="status" aria-live="polite">
       <Brand />
@@ -23,27 +114,31 @@ function LoadingOverlay({ error }: { error: string | null }) {
           <h1 className="loading__title">
             Engine <em>offline</em>
           </h1>
-          <p className="loading__text" style={{ maxWidth: 420, textAlign: 'center', lineHeight: 1.7, letterSpacing: '0.12em' }}>
-            {error}
-          </p>
-          <button type="button" className="btn-primary" onClick={() => window.location.reload()}>
-            <RotateCcw aria-hidden="true" size={18} />
-            Reload
+          <p className="loading__text">{error}</p>
+          <button type="button" className="btn btn--primary" onClick={() => window.location.reload()}>
+            <RotateCcw aria-hidden="true" size={17} />
+            RELOAD
           </button>
         </>
       ) : (
         <>
-          <h1 className="loading__title">
-            Preparing <em>the grid</em>
-          </h1>
+          <p className="kicker">BUILDING THE CIRCUIT</p>
+          <h1 className="loading__title">{trackName}</h1>
           <div className="loading__bar">
             <span />
           </div>
-          <p className="loading__text">Building Vale Circuit · Warming tyres · Syncing telemetry</p>
+          <p className="loading__text">Preparing the grid · Warming tyres · Syncing telemetry</p>
         </>
       )}
     </div>
   )
+}
+
+interface ResultMeta {
+  isNewPB: boolean
+  standings: StandingRow[] | null
+  roundLabel: string | null
+  careerComplete: boolean
 }
 
 export function RaceExperience() {
@@ -52,34 +147,103 @@ export function RaceExperience() {
   const gameRef = useRef<RaceGame | null>(null)
 
   const [phase, setPhase] = useState<RacePhase>('loading')
-  const [bootError, setBootError] = useState<string | null>(null)
+  const [screen, setScreen] = useState<Screen>('menu')
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('graphics')
   const [menuInfo, setMenuInfo] = useState<MenuInfo | null>(null)
   const [events, setEvents] = useState<RaceFeedEvent[]>([])
   const [results, setResults] = useState<RaceResults | null>(null)
+  const [resultMeta, setResultMeta] = useState<ResultMeta>({ isNewPB: false, standings: null, roundLabel: null, careerComplete: false })
   const [paused, setPaused] = useState(false)
+  const [photo, setPhoto] = useState(false)
   const [muted, setMuted] = useState(false)
   const [isTouch, setIsTouch] = useState(false)
-  const [setup, setSetup] = useState<RaceSetup>(DEFAULT_SETUP)
-  const [menuSetup, setMenuSetup] = useState<RaceSetup>(DEFAULT_SETUP)
-  const [volumes, setVolumes] = useState<VolumeState>(DEFAULT_VOLUMES)
+  const [isFullscreen, setIsFullscreen] = useState(false)
+  const [bootError, setBootError] = useState<string | null>(null)
+  const [setup, setSetup] = useState<RaceSetup>(() => loadSetup())
+  const [settings, setSettings] = useState<GameSettings>(DEFAULT_SETTINGS)
+  const [career, setCareer] = useState<CareerState>({ ...DEFAULT_CAREER, points: {} })
+  const [careerRound, setCareerRound] = useState<number | null>(null)
+  const [pbs, setPbs] = useState<Record<string, number>>({})
+  const [cameraMode, setCameraMode] = useState<CameraMode>('CHASE')
+  const [racePbBefore, setRacePbBefore] = useState<number | null>(null)
 
   const pausedRef = useRef(false)
+  const photoRef = useRef(false)
   const mutedRef = useRef(false)
-  const setupRef = useRef<RaceSetup>(DEFAULT_SETUP)
-  const volumesRef = useRef<VolumeState>(DEFAULT_VOLUMES)
-  const timersRef = useRef<number[]>([])
   const phaseRef = useRef<RacePhase>('loading')
+  const screenRef = useRef<Screen>('menu')
+  const setupRef = useRef<RaceSetup>(setup)
+  const settingsRef = useRef<GameSettings>(settings)
+  const careerRef = useRef<CareerState>(career)
+  const careerRoundRef = useRef<number | null>(null)
+  const pbBeforeRef = useRef<number | null>(null)
+  const pendingStartRef = useRef<RaceSetup | null>(null)
+  const garageOriginRef = useRef<Screen>('menu')
+  const tracksOriginRef = useRef<Screen>('menu')
+  const timersRef = useRef<number[]>([])
+  const localEventId = useRef(-1)
+  const actionsRef = useRef<{ startRace: (s: RaceSetup) => void; pushEvent: (e: RaceFeedEvent) => void }>({
+    startRace: () => {},
+    pushEvent: () => {},
+  })
+  const navRef = useRef<{ back: () => void; setScreen: (s: Screen) => void }>({ back: () => {}, setScreen: () => {} })
 
+  const setScreenNow = useCallback((s: Screen) => {
+    screenRef.current = s
+    setScreen(s)
+  }, [])
+
+  const pushEvent = useCallback((ev: RaceFeedEvent) => {
+    setEvents((prev) => [...prev.slice(-2), ev])
+    const id = window.setTimeout(() => {
+      setEvents((prev) => prev.filter((e) => e.id !== ev.id))
+    }, 3500)
+    timersRef.current.push(id)
+  }, [])
+
+  actionsRef.current.pushEvent = pushEvent
+
+  /* ---------------- load persisted settings / career / PBs ---------------- */
   useEffect(() => {
-    phaseRef.current = phase
-  }, [phase])
+    const loaded = loadSettings()
+    let stored = false
+    try {
+      stored = !!window.localStorage.getItem('apex.settings.v1')
+    } catch {
+      stored = false
+    }
+    if (!stored) {
+      const coarse = window.matchMedia('(pointer: coarse)').matches
+      const small = window.innerWidth < 900
+      const cores = navigator.hardwareConcurrency ?? 8
+      const preset = coarse || small ? 'low' : cores <= 4 ? 'medium' : 'high'
+      loaded.graphics = { ...GRAPHICS_PRESETS[preset] }
+    }
+    settingsRef.current = loaded
+    setSettings(loaded)
+    const c = loadCareer()
+    careerRef.current = c
+    setCareer(c)
+    setPbs(loadPersonalBests())
 
-  /* ---------------- boot the engine ---------------- */
+    const currentSetup = setupRef.current
+    const initialSetup = { ...currentSetup, assists: { ...currentSetup.assists, ...loaded.driving } }
+    setupRef.current = initialSetup
+    setSetup(initialSetup)
+    setCameraMode(initialSetup.camera)
+  }, [])
+
+  /* ---------------- boot the engine per circuit ---------------- */
+  const worldTrackId = setup.trackId
+
   useEffect(() => {
     let cancelled = false
     const canvas = canvasRef.current
-    const wrap = wrapRef.current
     if (!canvas) return
+
+    setPhase('loading')
+    setBootError(null)
+    setMenuInfo(null)
 
     void (async () => {
       try {
@@ -88,46 +252,103 @@ export function RaceExperience() {
           requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
         })
         if (cancelled) return
-        const game = new mod.RaceGame(canvas, {
-          onPhase: (p) => {
-            if (cancelled) return
-            setPhase(p)
-            if (p === 'menu' || p === 'countdown' || p === 'racing' || p === 'finished') {
-              pausedRef.current = false
-              setPaused(false)
-            }
-            if (p === 'menu' || p === 'racing' || p === 'countdown') setResults(null)
-            if (p === 'countdown') setEvents([])
+        console.log('[v0] creating RaceGame for', worldTrackId)
+        const game = new mod.RaceGame(
+          canvas,
+          {
+            onPhase: (p) => {
+              if (cancelled) return
+              setPhase(p)
+              if (p === 'menu' || p === 'countdown' || p === 'racing' || p === 'finished') {
+                pausedRef.current = false
+                setPaused(false)
+              }
+              if (p === 'menu') {
+                photoRef.current = false
+                setPhoto(false)
+                setCameraMode(game.getCameraMode())
+              }
+              if (p === 'countdown') {
+                setEvents([])
+                setResults(null)
+                photoRef.current = false
+                setPhoto(false)
+              }
+            },
+            onEvent: (ev) => {
+              if (cancelled) return
+              actionsRef.current.pushEvent(ev)
+            },
+            onResults: (res) => {
+              if (cancelled) return
+              setResults(res)
+              const prevPB = pbBeforeRef.current
+              const recorded = recordTrackBest(res.trackId, res.bestLap)
+              setPbs(loadPersonalBests())
+              const isNewPB = res.bestLap != null && (prevPB == null || res.bestLap < prevPB - 0.0005)
+              void recorded
+              if (res.mode === 'career' && careerRoundRef.current != null) {
+                const roundIdx = careerRoundRef.current
+                const updated = applyCareerResult(careerRef.current, roundIdx, res.rows)
+                careerRef.current = updated
+                setCareer(updated)
+                saveCareer(updated)
+                setResultMeta({
+                  isNewPB,
+                  standings: careerStandings(updated),
+                  roundLabel: CAREER_ROUNDS[roundIdx]?.name ?? null,
+                  careerComplete: updated.completed.length >= CAREER_ROUNDS.length,
+                })
+              } else {
+                setResultMeta({ isNewPB, standings: null, roundLabel: null, careerComplete: false })
+              }
+            },
+            onPause: (p) => {
+              pausedRef.current = p
+              setPaused(p)
+            },
+            onLap: (_lap, time) => {
+              if (cancelled) return
+              const prev = getTrackBest(setupRef.current.trackId)
+              if (prev == null || time < prev) {
+                recordTrackBest(setupRef.current.trackId, time)
+                setPbs(loadPersonalBests())
+                actionsRef.current.pushEvent({
+                  id: localEventId.current--,
+                  kind: 'pb',
+                  title: prev == null ? 'BENCHMARK LAP' : 'PERSONAL BEST',
+                  subtitle: prev != null ? `${formatTime(time)} · -${(prev - time).toFixed(3)}` : formatTime(time),
+                  tone: 'good',
+                })
+              }
+            },
           },
-          onEvent: (ev) => {
-            if (cancelled) return
-            setEvents((prev) => [...prev.slice(-2), ev])
-            const id = window.setTimeout(() => {
-              setEvents((prev) => prev.filter((e) => e.id !== ev.id))
-            }, 3450)
-            timersRef.current.push(id)
-          },
-          onResults: (res) => {
-            if (!cancelled) setResults(res)
-          },
-          onPause: (p) => {
-            pausedRef.current = p
-            setPaused(p)
-          },
-        })
+          { trackId: worldTrackId },
+        )
         if (cancelled) {
           game.dispose()
           return
         }
+        console.log('[v0] RaceGame constructed')
         gameRef.current = game
-        game.setVolumes(volumesRef.current)
+        game.applySettings(settingsRef.current)
+        game.setShowcaseCar(setupRef.current.carId, setupRef.current.paintId)
+        game.setAtmosphere(setupRef.current.weather, setupRef.current.timeOfDay)
         game.setMuted(mutedRef.current)
         setMenuInfo(game.getMenuInfo())
         setPhase('menu')
+        console.log('[v0] boot complete, phase menu')
+        const pending = pendingStartRef.current
+        if (pending) {
+          pendingStartRef.current = null
+          actionsRef.current.startRace(pending)
+        }
       } catch (err) {
-        console.error('[v0] APEX//RACING failed to initialise', err)
+        console.error('[v0] APEX Racing failed to initialise', err)
         if (!cancelled) {
-          setBootError('WebGL could not be initialised in this browser. Enable hardware acceleration or try a recent desktop or mobile browser.')
+          setBootError(
+            'WebGL could not be initialised in this browser. Enable hardware acceleration or try a recent desktop or mobile browser.',
+          )
         }
       }
     })()
@@ -136,7 +357,7 @@ export function RaceExperience() {
       const rect = entries[0]?.contentRect
       if (rect && gameRef.current) gameRef.current.resize(rect.width, rect.height)
     })
-    if (wrap) ro.observe(wrap)
+    if (wrapRef.current) ro.observe(wrapRef.current)
     const onResize = () => {
       if (gameRef.current && canvas) gameRef.current.resize(canvas.clientWidth, canvas.clientHeight)
     }
@@ -155,14 +376,12 @@ export function RaceExperience() {
         gameRef.current = null
       }
     }
-  }, [])
+  }, [worldTrackId])
 
-  /* ---------------- touch capability ---------------- */
+  /* ---------------- touch + fullscreen ---------------- */
   useEffect(() => {
     const mq = window.matchMedia('(pointer: coarse)')
-    const update = () => {
-      setIsTouch(mq.matches || (navigator.maxTouchPoints > 0 && window.innerWidth < 1100))
-    }
+    const update = () => setIsTouch(mq.matches || (navigator.maxTouchPoints > 0 && window.innerWidth < 1100))
     update()
     mq.addEventListener('change', update)
     window.addEventListener('resize', update)
@@ -172,132 +391,558 @@ export function RaceExperience() {
     }
   }, [])
 
-  /* ---------------- keyboard shortcuts (pause / mute) ---------------- */
-  const syncPause = useCallback((next: boolean) => {
-    pausedRef.current = next
-    setPaused(next)
-    gameRef.current?.setPaused(next)
-    if (next) {
-      ;(['left', 'right', 'throttle', 'brake', 'handbrake'] as const).forEach((k) => gameRef.current?.setTouch(k, false))
+  useEffect(() => {
+    const onChange = () => setIsFullscreen(!!document.fullscreenElement)
+    document.addEventListener('fullscreenchange', onChange)
+    return () => document.removeEventListener('fullscreenchange', onChange)
+  }, [])
+
+  /* ---------------- settings persistence & live application ---------------- */
+  useEffect(() => {
+    settingsRef.current = settings
+    saveSettings(settings)
+    const game = gameRef.current
+    if (game) game.applySettings(settings)
+  }, [settings])
+
+  useEffect(() => {
+    phaseRef.current = phase
+  }, [phase])
+
+  /* ---------------- setup persistence + showcase sync ---------------- */
+  useEffect(() => {
+    setupRef.current = setup
+    try {
+      const toSave = { ...setup, mode: setup.mode === 'career' ? 'race' : setup.mode }
+      window.localStorage.setItem(SETUP_KEY, JSON.stringify(toSave))
+    } catch {
+      /* ignore */
+    }
+    const game = gameRef.current
+    if (!game || phaseRef.current !== 'menu') return
+    game.setShowcaseCar(setup.carId, setup.paintId)
+    game.setAtmosphere(setup.weather, setup.timeOfDay)
+  }, [setup])
+
+  /* ---------------- state helpers ---------------- */
+  const changeSetup = useCallback((patch: Partial<RaceSetup>) => {
+    setSetup((prev) => {
+      const next = { ...prev, ...patch }
+      setupRef.current = next
+      return next
+    })
+    if (patch.camera) {
+      setCameraMode(patch.camera)
+      gameRef.current?.setCameraMode(patch.camera)
     }
   }, [])
+
+  const changeAssists = useCallback((patch: Partial<RaceAssists>) => {
+    setSetup((prev) => {
+      const next = { ...prev, assists: { ...prev.assists, ...patch } }
+      setupRef.current = next
+      return next
+    })
+    const game = gameRef.current
+    if (game) {
+      game.applyDriving({ ...settingsRef.current.driving, ...patch })
+    }
+  }, [])
+
+  const changeSettings = useCallback((next: GameSettings) => {
+    settingsRef.current = next
+    setSettings(next)
+    setSetup((prev) => {
+      const merged = { ...prev, assists: { ...prev.assists, ...next.driving } }
+      setupRef.current = merged
+      return merged
+    })
+    gameRef.current?.applyDriving(next.driving)
+    gameRef.current?.setMirrorEnabled(next.ui.rearViewMirror)
+  }, [])
+
+  const cycleHud = useCallback(() => {
+    const order: HudMode[] = ['minimal', 'telemetry', 'hidden']
+    const cur = settingsRef.current.ui.hudMode
+    const next = order[(order.indexOf(cur) + 1) % order.length]
+    changeSettings({ ...settingsRef.current, ui: { ...settingsRef.current.ui, hudMode: next } })
+  }, [changeSettings])
 
   const toggleMute = useCallback(() => {
     const next = !mutedRef.current
     mutedRef.current = next
     setMuted(next)
     gameRef.current?.setMuted(next)
+    gameRef.current?.enableAudio()
   }, [])
+
+  const toggleFullscreen = useCallback(() => {
+    if (document.fullscreenElement) void document.exitFullscreen()
+    else void document.documentElement.requestFullscreen().catch(() => {})
+  }, [])
+
+  /* ---------------- race flow ---------------- */
+  const startRaceInternal = useCallback((next: RaceSetup) => {
+    const game = gameRef.current
+    if (!game) return
+    if (next.trackId !== setupRef.current.trackId) {
+      pendingStartRef.current = next
+      setupRef.current = next
+      setSetup(next)
+      return
+    }
+    setupRef.current = next
+    setSetup(next)
+    setEvents([])
+    setResults(null)
+    setPaused(false)
+    pausedRef.current = false
+    setPhoto(false)
+    photoRef.current = false
+    setCameraMode(next.camera)
+    const pb = getTrackBest(next.trackId)
+    pbBeforeRef.current = pb
+    setRacePbBefore(pb)
+    game.startRace(next)
+  }, [])
+
+  actionsRef.current.startRace = startRaceInternal
+
+  const syncPause = useCallback((next: boolean) => {
+    pausedRef.current = next
+    setPaused(next)
+    if (next) {
+      const cam = gameRef.current?.getCameraMode()
+      if (cam) setCameraMode(cam)
+    }
+    gameRef.current?.setPaused(next)
+    if (next) {
+      ;(['left', 'right', 'throttle', 'brake', 'handbrake'] as const).forEach((k) => gameRef.current?.setTouch(k, false))
+    }
+  }, [])
+
+  const enterPhoto = useCallback(() => {
+    const p = phaseRef.current
+    if (p !== 'racing' && p !== 'countdown') return
+    if (pausedRef.current) syncPause(false)
+    photoRef.current = true
+    setPhoto(true)
+    gameRef.current?.setPhotoMode(true)
+  }, [syncPause])
+
+  const exitPhoto = useCallback(() => {
+    photoRef.current = false
+    setPhoto(false)
+    gameRef.current?.setPhotoMode(false)
+  }, [])
+
+  const abandonTo = useCallback((dest: Screen) => {
+    setResults(null)
+    setEvents([])
+    setPaused(false)
+    pausedRef.current = false
+    setPhoto(false)
+    photoRef.current = false
+    setCameraMode('CHASE')
+    setScreenNow(dest)
+    gameRef.current?.quitToMenu()
+  }, [setScreenNow])
+
+  const openGarage = useCallback(
+    (origin: Screen) => {
+      garageOriginRef.current = origin
+      if (origin === 'menu' && setupRef.current.mode === 'career') {
+        careerRoundRef.current = null
+        setCareerRound(null)
+        changeSetup({ mode: 'race' })
+      }
+      setScreenNow('garage')
+    },
+    [changeSetup, setScreenNow],
+  )
+
+  const openTracks = useCallback(
+    (origin: Screen) => {
+      tracksOriginRef.current = origin
+      if (origin === 'menu' && setupRef.current.mode === 'career') {
+        careerRoundRef.current = null
+        setCareerRound(null)
+        changeSetup({ mode: 'race' })
+      }
+      setScreenNow('tracks')
+    },
+    [changeSetup, setScreenNow],
+  )
+
+  const prepBack = useCallback(() => {
+    careerRoundRef.current = null
+    setCareerRound(null)
+    if (setupRef.current.mode === 'career') changeSetup({ mode: 'race' })
+    setScreenNow('menu')
+  }, [changeSetup, setScreenNow])
+
+  const garageBack = useCallback(() => {
+    if (garageOriginRef.current === 'prep') setScreenNow('prep')
+    else setScreenNow('menu')
+  }, [setScreenNow])
+
+  const tracksBack = useCallback(() => {
+    if (tracksOriginRef.current === 'prep') setScreenNow('prep')
+    else setScreenNow('menu')
+  }, [setScreenNow])
+
+  const handleMenuSelect = useCallback(
+    (dest: MainDestination, mode?: RaceMode) => {
+      gameRef.current?.enableAudio()
+      if (dest === 'prep') {
+        if (mode) changeSetup({ mode })
+        setScreenNow('prep')
+      } else if (dest === 'settings') {
+        setSettingsTab('graphics')
+        setScreenNow('settings')
+      } else if (dest === 'controls') {
+        setSettingsTab('controls')
+        setScreenNow('settings')
+      } else if (dest === 'garage') {
+        openGarage('menu')
+      } else if (dest === 'tracks') {
+        openTracks('menu')
+      } else {
+        setScreenNow(dest)
+      }
+    },
+    [changeSetup, openGarage, openTracks, setScreenNow],
+  )
+
+  const handleStart = useCallback(() => {
+    startRaceInternal(setupRef.current)
+  }, [startRaceInternal])
+
+  const handleRestart = useCallback(() => {
+    const game = gameRef.current
+    if (!game) return
+    setResults(null)
+    setEvents([])
+    setPaused(false)
+    pausedRef.current = false
+    setPhoto(false)
+    photoRef.current = false
+    const pb = getTrackBest(setupRef.current.trackId)
+    pbBeforeRef.current = pb
+    setRacePbBefore(pb)
+    game.restartRace()
+  }, [])
+
+  const launchRace = useCallback(
+    (next: RaceSetup) => {
+      setResults(null)
+      setResultMeta({ isNewPB: false, standings: null, roundLabel: null, careerComplete: false })
+      setScreenNow('menu')
+      if (next.trackId !== setupRef.current.trackId) {
+        pendingStartRef.current = next
+        setupRef.current = next
+        setSetup(next)
+      } else {
+        startRaceInternal(next)
+      }
+    },
+    [setScreenNow, startRaceInternal],
+  )
+
+  const handleNextRace = useCallback(() => {
+    if (!results) return
+    if (results.mode === 'career' && careerRound != null) {
+      if (resultMeta.careerComplete) {
+        abandonTo('career')
+        return
+      }
+      const nextIdx = careerRound + 1
+      const round = CAREER_ROUNDS[nextIdx]
+      if (!round) {
+        abandonTo('career')
+        return
+      }
+      careerRoundRef.current = nextIdx
+      setCareerRound(nextIdx)
+      launchRace({
+        ...setupRef.current,
+        mode: 'career',
+        trackId: round.trackId,
+        laps: round.laps,
+        difficulty: round.difficulty,
+        weather: round.weather,
+        timeOfDay: round.timeOfDay,
+      })
+      return
+    }
+    launchRace({ ...setupRef.current, mode: results.mode, trackId: nextTrackId(results.trackId) })
+  }, [abandonTo, careerRound, launchRace, resultMeta.careerComplete, results])
+
+  const handleResultsGarage = useCallback(() => {
+    abandonTo('menu')
+    garageOriginRef.current = 'menu'
+    careerRoundRef.current = null
+    setCareerRound(null)
+    changeSetup({ mode: 'race' })
+    setScreenNow('garage')
+  }, [abandonTo, changeSetup, setScreenNow])
+
+  const handleResultsMenu = useCallback(() => {
+    abandonTo('menu')
+  }, [abandonTo])
+
+  const handlePauseRestart = useCallback(() => {
+    setPaused(false)
+    pausedRef.current = false
+    handleRestart()
+  }, [handleRestart])
+
+  const handlePauseChangeCar = useCallback(() => {
+    abandonTo('menu')
+    garageOriginRef.current = 'menu'
+    careerRoundRef.current = null
+    setCareerRound(null)
+    changeSetup({ mode: 'race' })
+    setScreenNow('garage')
+  }, [abandonTo, changeSetup, setScreenNow])
+
+  const handlePauseChangeTrack = useCallback(() => {
+    abandonTo('menu')
+    tracksOriginRef.current = 'menu'
+    careerRoundRef.current = null
+    setCareerRound(null)
+    changeSetup({ mode: 'race' })
+    setScreenNow('tracks')
+  }, [abandonTo, changeSetup, setScreenNow])
+
+  const handlePauseQuit = useCallback(() => {
+    abandonTo('menu')
+  }, [abandonTo])
+
+  const handleStartCareerRound = useCallback(
+    (index: number) => {
+      const round = CAREER_ROUNDS[index]
+      if (!round) return
+      careerRoundRef.current = index
+      setCareerRound(index)
+      const next: RaceSetup = {
+        ...setupRef.current,
+        mode: 'career',
+        trackId: round.trackId,
+        laps: round.laps,
+        difficulty: round.difficulty,
+        weather: round.weather,
+        timeOfDay: round.timeOfDay,
+      }
+      setupRef.current = next
+      setSetup(next)
+      setScreenNow('prep')
+    },
+    [setScreenNow],
+  )
+
+  const handleResetCareer = useCallback(() => {
+    const fresh = resetCareer()
+    careerRef.current = fresh
+    setCareer(fresh)
+  }, [])
+
+  /* ---------------- menu navigation helper for keyboard ---------------- */
+  navRef.current.back = () => {
+    const s = screenRef.current
+    if (s === 'prep') prepBack()
+    else if (s === 'garage') garageBack()
+    else if (s === 'tracks') tracksBack()
+    else if (s !== 'menu') setScreenNow('menu')
+  }
+
+  /* ---------------- global shortcuts ---------------- */
+  const resumeRef = useRef(() => {})
+  resumeRef.current = () => syncPause(false)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName
+      const el = e.target as HTMLElement | null
+      const tag = el?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      if (e.defaultPrevented) return
+      const s = settingsRef.current
+      const b = s.controls.bindings
+      const p = phaseRef.current
+      const inRaceNow = p === 'racing' || p === 'countdown' || p === 'finished'
+
       if (e.code === 'KeyM') {
         e.preventDefault()
         toggleMute()
         return
       }
-      const p = phaseRef.current
-      if ((e.code === 'Escape' || e.code === 'KeyP') && (p === 'racing' || p === 'countdown')) {
+
+      if (photoRef.current) {
+        if (e.code === 'Escape' || e.code === b.pause) {
+          e.preventDefault()
+          exitPhoto()
+        }
+        return
+      }
+
+      if (inRaceNow) {
+        if (e.code === b.pause || e.code === 'Escape') {
+          if (pausedRef.current) {
+            e.preventDefault()
+            resumeRef.current()
+          } else if (p !== 'finished' && e.code === b.pause) {
+            e.preventDefault()
+            syncPause(true)
+          }
+          return
+        }
+        if (e.code === b.hudMode && !pausedRef.current) {
+          e.preventDefault()
+          cycleHud()
+          return
+        }
+        if (e.code === b.photoMode && !pausedRef.current && p !== 'finished') {
+          e.preventDefault()
+          enterPhoto()
+        }
+        return
+      }
+
+      if (e.code === 'Escape' && screenRef.current !== 'menu') {
         e.preventDefault()
-        syncPause(!pausedRef.current)
+        navRef.current.back()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [syncPause, toggleMute])
+  }, [cycleHud, enterPhoto, exitPhoto, syncPause, toggleMute])
 
-  /* ---------------- handlers ---------------- */
-  const handleStart = useCallback((next: RaceSetup) => {
-    setupRef.current = next
-    setSetup(next)
-    setMenuSetup(next)
-    setEvents([])
-    setResults(null)
-    gameRef.current?.startRace(next)
-  }, [])
-
-  const handleRestart = useCallback(() => {
-    setResults(null)
-    setEvents([])
-    setPaused(false)
-    pausedRef.current = false
-    gameRef.current?.restartRace()
-  }, [])
-
-  const handleQuit = useCallback(() => {
-    setResults(null)
-    setEvents([])
-    setPaused(false)
-    pausedRef.current = false
-    setMenuSetup({ ...setupRef.current })
-    gameRef.current?.quitToMenu()
-  }, [])
-
-  const handleCamera = useCallback(() => {
-    gameRef.current?.cycleCamera()
-  }, [])
-
-  const handleVolumeChange = useCallback((key: keyof VolumeState, value: number) => {
-    setVolumes((prev) => {
-      const next = { ...prev, [key]: value }
-      volumesRef.current = next
-      gameRef.current?.setVolumes(next)
-      return next
-    })
-  }, [])
-
+  /* ---------------- derived render flags ---------------- */
   const inRace = phase === 'countdown' || phase === 'racing' || phase === 'finished'
-  const showTouch = isTouch && (phase === 'countdown' || phase === 'racing') && !paused && !results
   const showPause = paused && (phase === 'countdown' || phase === 'racing')
-  void setup
+  const showTouch = isTouch && (phase === 'countdown' || phase === 'racing') && !paused && !results && !photo
+  const currentTrack = getTrack(setup.trackId)
+  const personalBest = pbs[setup.trackId] ?? null
+  const nextLabel = results?.mode === 'career' ? (resultMeta.careerComplete ? 'VIEW CHAMPIONSHIP' : 'NEXT ROUND') : 'NEXT RACE'
 
   return (
     <div ref={wrapRef} className={`race-root${isTouch ? ' race-root--touch' : ''}`}>
-      <canvas ref={canvasRef} className="race-canvas" aria-label="APEX Racing 3D circuit view" />
+      <canvas key={setup.trackId} ref={canvasRef} className="race-canvas" aria-label="APEX Racing 3D view" />
 
-      {phase === 'menu' && menuInfo ? (
-        <MenuScreen
+      {phase === 'loading' ? <LoadingOverlay error={bootError} trackName={currentTrack.name} /> : null}
+
+      {phase === 'menu' && screen === 'menu' ? (
+        <MainMenu
           info={menuInfo}
-          initialSetup={menuSetup}
+          setup={setup}
           muted={muted}
+          isFullscreen={isFullscreen}
           isTouch={isTouch}
+          bestLap={personalBest}
           onToggleMute={toggleMute}
-          onStart={handleStart}
+          onToggleFullscreen={toggleFullscreen}
+          onSelect={handleMenuSelect}
         />
       ) : null}
 
-      {inRace ? (
+      {phase === 'menu' && screen === 'garage' ? (
+        <GarageScreen
+          carId={setup.carId}
+          paintId={setup.paintId}
+          onSelect={(carId, paintId) => changeSetup({ carId, paintId })}
+          onBack={garageBack}
+          onRace={() => setScreenNow('prep')}
+        />
+      ) : null}
+
+      {phase === 'menu' && screen === 'tracks' ? (
+        <TrackScreen
+          setup={setup}
+          personalBests={pbs}
+          onChange={changeSetup}
+          onBack={tracksBack}
+          onContinue={() => setScreenNow('prep')}
+        />
+      ) : null}
+
+      {phase === 'menu' && screen === 'prep' ? (
+        <RacePrepScreen
+          setup={setup}
+          info={menuInfo}
+          personalBest={personalBest}
+          careerRound={careerRound != null ? CAREER_ROUNDS[careerRound] : null}
+          onChange={changeSetup}
+          onAssistChange={changeAssists}
+          onBack={prepBack}
+          onStart={handleStart}
+          onGoGarage={() => openGarage('prep')}
+          onGoTracks={() => openTracks('prep')}
+        />
+      ) : null}
+
+      {phase === 'menu' && screen === 'career' ? (
+        <CareerScreen career={career} onStartRound={handleStartCareerRound} onBack={() => setScreenNow('menu')} onReset={handleResetCareer} />
+      ) : null}
+
+      {phase === 'menu' && screen === 'settings' ? (
+        <SettingsScreen key={settingsTab} settings={settings} initialTab={settingsTab} onChange={changeSettings} onBack={() => setScreenNow('menu')} />
+      ) : null}
+
+      {phase === 'menu' && screen === 'credits' ? <CreditsScreen onBack={() => setScreenNow('menu')} /> : null}
+
+      {inRace && !photo && !results ? (
         <Hud
           gameRef={gameRef}
           phase={phase}
           events={events}
           menuInfo={menuInfo}
-          muted={muted}
+          hudMode={settings.ui.hudMode}
+          mirror={settings.ui.rearViewMirror}
+          setup={setup}
+          personalBest={racePbBefore}
           isTouch={isTouch}
-          onToggleMute={toggleMute}
           onPause={() => syncPause(true)}
-          onCamera={handleCamera}
         />
       ) : null}
 
       {showTouch ? <TouchControls gameRef={gameRef} /> : null}
 
       {showPause ? (
-        <PauseOverlay
+        <PauseMenu
           setup={setup}
-          volumes={volumes}
+          settings={settings}
+          currentCamera={cameraMode}
           onResume={() => syncPause(false)}
-          onRestart={handleRestart}
-          onQuit={handleQuit}
-          onVolumeChange={handleVolumeChange}
+          onRestart={handlePauseRestart}
+          onChangeCar={handlePauseChangeCar}
+          onChangeTrack={handlePauseChangeTrack}
+          onQuit={handlePauseQuit}
+          onSettingsChange={changeSettings}
+          onCameraChange={(mode) => {
+            changeSetup({ camera: mode })
+          }}
+          onPhotoMode={enterPhoto}
         />
       ) : null}
 
-      {results ? <ResultsScreen results={results} onRestart={handleRestart} onMenu={handleQuit} /> : null}
+      {photo ? <PhotoOverlay gameRef={gameRef} setup={setup} onExit={exitPhoto} /> : null}
 
-      {phase === 'loading' ? <LoadingOverlay error={bootError} /> : null}
+      {results && !photo ? (
+        <ResultsScreen
+          results={results}
+          personalBest={pbs[results.trackId] ?? null}
+          isNewPersonalBest={resultMeta.isNewPB}
+          careerStandings={resultMeta.standings}
+          careerRoundLabel={resultMeta.roundLabel}
+          careerComplete={resultMeta.careerComplete}
+          hasNextRace
+          nextLabel={nextLabel}
+          onRestart={handleRestart}
+          onNextRace={handleNextRace}
+          onGarage={handleResultsGarage}
+          onMenu={handleResultsMenu}
+        />
+      ) : null}
     </div>
   )
 }

@@ -55,6 +55,95 @@ export interface EnvironmentQuality {
   treeBudget: number
 }
 
+interface AtmospherePreset {
+  elev: number
+  az: number
+  sun: number
+  sunI: number
+  hemiSky: number
+  hemiGround: number
+  hemiI: number
+  turbidity: number
+  rayleigh: number
+  mie: number
+  clouds: number
+  fog: number
+  density: number
+  exposure: number
+  envI: number
+}
+
+const TIME_PRESETS: Record<string, AtmospherePreset> = {
+  dawn: {
+    elev: 11,
+    az: 118,
+    sun: 0xffb27a,
+    sunI: 2.35,
+    hemiSky: 0x9fb4d8,
+    hemiGround: 0x4c4038,
+    hemiI: 0.56,
+    turbidity: 4.2,
+    rayleigh: 2.3,
+    mie: 0.011,
+    clouds: 0.52,
+    fog: 0xcdb4b0,
+    density: 0.0011,
+    exposure: 0.86,
+    envI: 0.62,
+  },
+  day: {
+    elev: 46,
+    az: 196,
+    sun: 0xfff3dc,
+    sunI: 3.55,
+    hemiSky: 0x9ec4ef,
+    hemiGround: 0x63564a,
+    hemiI: 0.8,
+    turbidity: 2.4,
+    rayleigh: 1.1,
+    mie: 0.004,
+    clouds: 0.34,
+    fog: 0xc9d6e2,
+    density: 0.00048,
+    exposure: 0.88,
+    envI: 0.82,
+  },
+  golden: {
+    elev: 16.5,
+    az: 226,
+    sun: 0xffd2a4,
+    sunI: 3.55,
+    hemiSky: 0xa9c2e6,
+    hemiGround: 0x5b4c3a,
+    hemiI: 0.62,
+    turbidity: 3.2,
+    rayleigh: 1.45,
+    mie: 0.0066,
+    clouds: 0.46,
+    fog: 0xd2b192,
+    density: 0.00068,
+    exposure: 0.92,
+    envI: 0.78,
+  },
+  dusk: {
+    elev: 6.5,
+    az: 252,
+    sun: 0xff8a52,
+    sunI: 2.0,
+    hemiSky: 0x7e8fb8,
+    hemiGround: 0x3d322c,
+    hemiI: 0.46,
+    turbidity: 5.2,
+    rayleigh: 2.7,
+    mie: 0.012,
+    clouds: 0.58,
+    fog: 0xb38983,
+    density: 0.00125,
+    exposure: 0.82,
+    envI: 0.56,
+  },
+}
+
 export class Environment {
   readonly sunDir = new THREE.Vector3(-0.63, 0.285, -0.6).normalize()
   readonly sky: Sky
@@ -67,9 +156,19 @@ export class Environment {
   private terrainHalf = 1600
   private center = new THREE.Vector3()
   private concreteTex: THREE.Texture
+  private renderer: THREE.WebGLRenderer
+  private scene: THREE.Scene
+  private baseFogDensity = 0.00068
+  private drawDistance = 1
+  private reflectionFactor = 1
+  private baseEnvIntensity = 0.78
+  private shadowQuality: 'off' | 'low' | 'high' = 'high'
 
   constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, track: Track, quality: EnvironmentQuality) {
     this.track = track
+    this.scene = scene
+    this.renderer = renderer
+    this.shadowQuality = quality.shadowSize >= 2048 ? 'high' : 'low'
     this.center.set(track.bounds.centerX - 40, 0, track.bounds.centerZ)
     this.concreteTex = makeConcreteTexture(4)
 
@@ -999,6 +1098,81 @@ export class Environment {
         }
       }
       scene.add(g)
+    })
+  }
+
+  /* ================================================================ */
+  /* Atmosphere & quality                                             */
+  /* ================================================================ */
+
+  applyAtmosphere(timeOfDay: string, weather: string) {
+    const p = TIME_PRESETS[timeOfDay] ?? TIME_PRESETS.golden
+    const elev = THREE.MathUtils.degToRad(p.elev)
+    const az = THREE.MathUtils.degToRad(p.az)
+    this.sunDir.set(Math.cos(elev) * Math.sin(az), Math.sin(elev), Math.cos(elev) * Math.cos(az)).normalize()
+
+    const overcast = weather === 'overcast'
+    const mist = weather === 'mist'
+    const u = this.sky.material.uniforms
+    u.sunPosition.value.copy(this.sunDir)
+    u.turbidity.value = p.turbidity + (overcast ? 2.6 : mist ? 1.6 : 0)
+    u.rayleigh.value = p.rayleigh * (overcast ? 0.62 : mist ? 0.8 : 1)
+    u.mieCoefficient.value = p.mie * (overcast ? 1.6 : mist ? 2.6 : 1)
+    u.cloudCoverage.value = clamp(p.clouds + (overcast ? 0.42 : mist ? 0.22 : 0), 0, 1)
+    u.cloudDensity.value = clamp(p.clouds + (overcast ? 0.34 : mist ? 0.12 : 0), 0, 1)
+
+    this.sunLight.color.setHex(p.sun)
+    this.sunLight.intensity = p.sunI * (overcast ? 0.5 : mist ? 0.72 : 1)
+    this.hemiLight.color.setHex(p.hemiSky)
+    this.hemiLight.groundColor.setHex(p.hemiGround)
+    this.hemiLight.intensity = p.hemiI * (overcast ? 1.12 : 1)
+
+    this.fogColor.setHex(p.fog)
+    const fog = this.scene.fog
+    if (fog && 'density' in fog) {
+      const fogExp = fog as THREE.FogExp2
+      fogExp.color.copy(this.fogColor)
+      this.baseFogDensity = p.density * (overcast ? 1.35 : mist ? 2.35 : 1)
+      fogExp.density = this.baseFogDensity / this.drawDistance
+    }
+    if (this.scene.background instanceof THREE.Color) this.scene.background.copy(this.fogColor)
+    this.renderer.toneMappingExposure = p.exposure + (overcast ? 0.02 : mist ? 0.05 : 0)
+    this.baseEnvIntensity = p.envI
+    this.scene.environmentIntensity = this.baseEnvIntensity * this.reflectionFactor
+    this.sunLight.position.copy(this.sunDir).multiplyScalar(170)
+  }
+
+  setDrawDistance(factor: number) {
+    this.drawDistance = clamp(factor, 0.3, 2)
+    const fog = this.scene.fog
+    if (fog && 'density' in fog) (fog as THREE.FogExp2).density = this.baseFogDensity / this.drawDistance
+  }
+
+  setReflections(level: 'low' | 'high') {
+    this.reflectionFactor = level === 'high' ? 1 : 0.6
+    this.scene.environmentIntensity = this.baseEnvIntensity * this.reflectionFactor
+  }
+
+  setShadowQuality(quality: 'off' | 'low' | 'high') {
+    if (this.shadowQuality === quality) return
+    this.shadowQuality = quality
+    const on = quality !== 'off'
+    this.renderer.shadowMap.enabled = on
+    this.sunLight.castShadow = on
+    if (on) {
+      const size = quality === 'high' ? 2048 : 1024
+      if (this.sunLight.shadow.mapSize.x !== size) {
+        this.sunLight.shadow.mapSize.set(size, size)
+        this.sunLight.shadow.map?.dispose()
+        this.sunLight.shadow.map = null
+      }
+      this.renderer.shadowMap.needsUpdate = true
+    }
+    this.scene.traverse((obj) => {
+      const mesh = obj as THREE.Mesh
+      if (!mesh.isMesh || !mesh.material) return
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+      for (const m of mats) m.needsUpdate = true
     })
   }
 

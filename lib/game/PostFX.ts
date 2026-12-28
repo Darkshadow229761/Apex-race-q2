@@ -114,6 +114,7 @@ const GRADE_SHADER = {
     uShadowTint: { value: new THREE.Vector3(0.94, 0.985, 1.065) },
     uHighlightTint: { value: new THREE.Vector3(1.055, 1.0, 0.935) },
     uGrain: { value: 0.014 },
+    uBlur: { value: 0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -131,6 +132,7 @@ const GRADE_SHADER = {
     uniform vec3 uShadowTint;
     uniform vec3 uHighlightTint;
     uniform float uGrain;
+    uniform float uBlur;
     varying vec2 vUv;
 
     float hash(vec2 p) {
@@ -142,9 +144,22 @@ const GRADE_SHADER = {
       // faint lens chromatic separation toward the frame edges
       vec2 ca = d * r2 * 0.0032;
       vec3 c;
-      c.r = texture2D(tDiffuse, vUv + ca).r;
-      c.g = texture2D(tDiffuse, vUv).g;
-      c.b = texture2D(tDiffuse, vUv - ca).b;
+      if (uBlur > 0.001 && r2 > 0.015) {
+        // speed-driven radial motion blur concentrated toward the frame edges
+        vec3 acc = vec3(0.0);
+        float wsum = 0.0;
+        for (int i = 0; i < 6; i++) {
+          float t = float(i) / 5.0;
+          vec2 off = d * (1.0 - t * uBlur * 0.055 * (r2 * 4.0));
+          acc += texture2D(tDiffuse, off).rgb * (1.0 - t * 0.25);
+          wsum += 1.0 - t * 0.25;
+        }
+        c = acc / wsum;
+      } else {
+        c.r = texture2D(tDiffuse, vUv + ca).r;
+        c.g = texture2D(tDiffuse, vUv).g;
+        c.b = texture2D(tDiffuse, vUv - ca).b;
+      }
 
       float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
       float toneMix = smoothstep(0.015, 0.75, l);
@@ -171,6 +186,7 @@ export class PostFX {
   private ssaoPass: ShaderPass
   private gradePass: ShaderPass
   private bloomPass: UnrealBloomPass
+  private smaaPass: SMAAPass
   private high: boolean
   private width = 1
   private height = 1
@@ -192,25 +208,43 @@ export class PostFX {
     })
 
     const composer = new EffectComposer(renderer, rt)
+    const pfxMode = typeof localStorage !== 'undefined' ? localStorage.getItem('apex.pfx') || 'all' : 'all'
+    const allow = (name: string) => pfxMode === 'all' || pfxMode.split(',').includes(name)
     composer.addPass(new RenderPass(scene, camera))
 
     const ssao = new ShaderPass(SSAO_SHADER)
     ssao.uniforms.tDepth.value = depthTexture
     ssao.enabled = high
-    composer.addPass(ssao)
+    if (allow('ssao')) composer.addPass(ssao)
     this.ssaoPass = ssao
 
     const bloom = new UnrealBloomPass(new THREE.Vector2(this.width, this.height), high ? 0.24 : 0.16, 0.62, 0.92)
-    composer.addPass(bloom)
+    if (allow('bloom')) composer.addPass(bloom)
     this.bloomPass = bloom
 
     const grade = new ShaderPass(GRADE_SHADER)
-    composer.addPass(grade)
+    if (allow('grade')) composer.addPass(grade)
     this.gradePass = grade
 
-    composer.addPass(new SMAAPass())
+    const smaa = new SMAAPass()
+    if (allow('smaa')) composer.addPass(smaa)
+    this.smaaPass = smaa
     composer.addPass(new OutputPass())
     this.composer = composer
+  }
+
+  setOptions(opts: { ambientOcclusion: boolean; bloom: boolean; antiAliasing: boolean }) {
+    this.ssaoPass.enabled = opts.ambientOcclusion
+    this.bloomPass.enabled = opts.bloom
+    this.smaaPass.enabled = opts.antiAliasing
+  }
+
+  setMotionBlur(amount: number) {
+    this.gradePass.uniforms.uBlur.value = Math.max(0, Math.min(1.2, amount))
+  }
+
+  setBloomStrength(strength: number) {
+    this.bloomPass.strength = strength
   }
 
   setSize(width: number, height: number, pixelRatio: number) {

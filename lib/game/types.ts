@@ -1,14 +1,34 @@
 import type { CameraMode, Difficulty } from './config'
+import type { TimeOfDayId, WeatherId } from './catalog'
 
 export type RacePhase = 'loading' | 'menu' | 'countdown' | 'racing' | 'finished'
+export type RaceMode = 'race' | 'career' | 'timetrial' | 'freedrive'
+
+export interface RaceAssists {
+  transmission: 'auto' | 'manual'
+  abs: boolean
+  tractionControl: boolean
+  stabilityControl: boolean
+  steeringSensitivity: number
+  brakeSensitivity: number
+}
 
 export interface RaceSetup {
   difficulty: Difficulty
   laps: number
+  mode: RaceMode
+  carId: string
+  paintId: string
+  trackId: string
+  weather: WeatherId
+  timeOfDay: TimeOfDayId
+  camera: CameraMode
+  assists: RaceAssists
 }
 
 export interface Telemetry {
   phase: RacePhase
+  raceMode: RaceMode
   speedKmh: number
   gear: number
   rpm: number
@@ -82,9 +102,17 @@ export interface RaceResults {
   topSpeed: number
   gapToWinner: number
   setup: RaceSetup
+  playerLaps: number[]
+  trackId: string
+  trackName: string
+  trackLocation: string
+  mode: RaceMode
+  carName: string
+  carManufacturer: string
+  totalCars: number
 }
 
-export type RaceEventKind = 'overtake' | 'lost' | 'fastest' | 'final-lap' | 'finish' | 'info' | 'reset'
+export type RaceEventKind = 'overtake' | 'lost' | 'fastest' | 'final-lap' | 'finish' | 'info' | 'reset' | 'pb' | 'sector'
 
 export interface RaceEvent {
   id: number
@@ -104,7 +132,9 @@ export interface MenuDriver {
 }
 
 export interface MenuInfo {
+  trackId: string
   trackName: string
+  trackSubtitle: string
   location: string
   lengthKm: number
   corners: number
@@ -117,4 +147,5 @@ export interface RaceCallbacks {
   onEvent: (event: RaceEvent) => void
   onResults: (results: RaceResults) => void
   onPause?: (paused: boolean) => void
+  onLap?: (lap: number, time: number, isBest: boolean) => void
 }
