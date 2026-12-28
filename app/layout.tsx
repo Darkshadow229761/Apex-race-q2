@@ -20,7 +20,7 @@ const manrope = Manrope({
 export const metadata: Metadata = {
   title: 'APEX//RACING — GT Racing Simulator',
   description:
-    'APEX//RACING is a cinematic 3D GT racing simulator by Aayushmaan Shah: ten grand touring cars, four Ligurian circuits, six independent AI rivals, career championship, time trial, free drive, garage and photo mode.',
+    'APEX//RACING is a cinematic 3D GT racing simulator by Aayushmaan Shah: fourteen grand touring cars, four Ligurian circuits, six independent AI rivals, career championship, time trial, free drive, garage and photo mode.',
   applicationName: 'APEX//RACING',
   authors: [{ name: 'Aayushmaan Shah' }],
   creator: 'Aayushmaan Shah',
@@ -30,7 +30,7 @@ export const metadata: Metadata = {
   },
   openGraph: {
     title: 'APEX//RACING — GT Racing Simulator',
-    description: 'Ten cars. Four circuits. One championship. Created and developed by Aayushmaan Shah.',
+    description: 'Fourteen cars. Four circuits. One championship. Created and developed by Aayushmaan Shah.',
     type: 'website',
   },
 }

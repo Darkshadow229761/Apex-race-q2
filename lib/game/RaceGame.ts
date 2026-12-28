@@ -204,7 +204,7 @@ export class RaceGame {
     this.playerPaintId = this.setup.paintId
 
     const coarse = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
-    const small = typeof window !== 'undefined' && window.innerWidth < 860
+    const cores = navigator.hardwareConcurrency ?? 8
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -213,7 +213,9 @@ export class RaceGame {
       stencil: false,
     })
     this.softwareGL = detectSoftwareRenderer(this.renderer)
-    this.qualityHigh = !this.softwareGL && !coarse && !small && (navigator.hardwareConcurrency ?? 8) >= 4
+    // quality follows the GPU, not the window size — narrow desktop panes still get full detail
+    this.qualityHigh = !this.softwareGL && (coarse ? cores >= 8 : cores >= 4)
+    this.aniso = this.qualityHigh ? 8 : 4
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     this.renderer.toneMappingExposure = 0.92
@@ -428,7 +430,7 @@ export class RaceGame {
       bloom: g.bloom,
       antiAliasing: g.antiAliasing,
     })
-    const aniso = g.textureQuality === 'low' ? 1 : 4
+    const aniso = g.textureQuality === 'low' ? 1 : this.qualityHigh ? 8 : 4
     if (aniso !== this.aniso) {
       this.aniso = aniso
       this.scene.traverse((obj) => {
@@ -659,7 +661,7 @@ export class RaceGame {
     const h = Math.max(1, Math.floor(height))
     this.resizeW = w
     this.resizeH = h
-    const cap = this.qualityHigh ? 1.35 : 1.0
+    const cap = this.qualityHigh ? 1.5 : 1.0
     const base = Math.min(window.devicePixelRatio || 1, cap)
     const dpr = Math.max(0.5, base * this.resolutionScale())
     this.pixelRatio = dpr
@@ -719,7 +721,12 @@ export class RaceGame {
   }
 
   private placeOnGrid() {
-    this.ais.forEach(({ vehicle }, i) => vehicle.resetAt(this.track, i))
+    // the menu showcases only the selected car — rivals would block the camera when it pulls back
+    const showcase = this.phase === 'menu'
+    this.ais.forEach(({ vehicle }, i) => {
+      vehicle.resetAt(this.track, i)
+      vehicle.visual.root.visible = !showcase
+    })
     this.player.resetAt(this.track, this.ais.length)
     this.order = this.computeOrder()
     this.order.forEach((v, i) => (v.position = i + 1))

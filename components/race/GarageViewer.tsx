@@ -215,6 +215,8 @@ export function GarageViewer({ carId, paintId, className = '' }: GarageViewerPro
     canvas.addEventListener('wheel', onWheel, { passive: false })
 
     /* ---------------- sizing ---------------- */
+    let fitDist = 8.9
+    const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)
     const resize = () => {
       const w = wrap.clientWidth
       const h = wrap.clientHeight
@@ -222,6 +224,9 @@ export function GarageViewer({ carId, paintId, className = '' }: GarageViewerPro
       renderer.setSize(w, h, false)
       camera.aspect = w / h
       camera.updateProjectionMatrix()
+      // When the viewer is a shallow band above stacked panels, frame the car inside that band.
+      const band = h < window.innerHeight * 0.7
+      fitDist = band ? THREE.MathUtils.clamp(3.0 / (tanHalfFov * Math.max(0.3, camera.aspect)), 4.6, 16) : 8.9
     }
     const ro = new ResizeObserver(resize)
     ro.observe(wrap)
@@ -236,7 +241,7 @@ export function GarageViewer({ carId, paintId, className = '' }: GarageViewerPro
       if (!dragging && t - lastInteract > 2.4) targetRot += dt * 0.16
       rot += (targetRot - rot) * (1 - Math.exp(-dt * 6))
       turntable.rotation.y = rot
-      const dist = 8.9 * zoom
+      const dist = fitDist * zoom
       const ang = 0.72 + Math.sin(t * 0.07) * 0.045
       camera.position.set(Math.sin(ang) * dist, 2.12 + Math.sin(t * 0.1) * 0.05, Math.cos(ang) * dist)
       camera.lookAt(0, 0.66, 0)

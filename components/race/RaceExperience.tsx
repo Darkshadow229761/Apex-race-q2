@@ -206,18 +206,21 @@ export function RaceExperience() {
   /* ---------------- load persisted settings / career / PBs ---------------- */
   useEffect(() => {
     const loaded = loadSettings()
+    const coarse = window.matchMedia('(pointer: coarse)').matches
+    const cores = navigator.hardwareConcurrency ?? 8
+    const autoPreset = coarse ? (cores >= 8 ? 'medium' : 'low') : cores <= 4 ? 'medium' : 'high'
     let stored = false
+    let migrated = false
     try {
       stored = !!window.localStorage.getItem('apex.settings.v1')
+      migrated = !!window.localStorage.getItem('apex.graphics.v2')
+      if (!migrated) window.localStorage.setItem('apex.graphics.v2', '1')
     } catch {
       stored = false
     }
-    if (!stored) {
-      const coarse = window.matchMedia('(pointer: coarse)').matches
-      const small = window.innerWidth < 900
-      const cores = navigator.hardwareConcurrency ?? 8
-      const preset = coarse || small ? 'low' : cores <= 4 ? 'medium' : 'high'
-      loaded.graphics = { ...GRAPHICS_PRESETS[preset] }
+    // earlier builds dropped narrow windows to low quality; re-derive that auto-picked preset once
+    if (!stored || (!migrated && loaded.graphics.preset === 'low')) {
+      loaded.graphics = { ...GRAPHICS_PRESETS[autoPreset] }
     }
     settingsRef.current = loaded
     setSettings(loaded)

@@ -147,10 +147,19 @@ export class CameraRig {
     }
 
     if (state === 'menu' || (state === 'finished' && opts.showcase)) {
-      // slow cinematic showcase orbit, biased so the car sits right-of-centre for the menu UI
+      // 0 on landscape screens, 1 on tall/narrow ones where the menu UI fills the lower half
+      const aspect = Math.max(0.3, this.camera.aspect)
+      const portrait = 1 - smoothstep(0.9, 1.3, aspect)
+      // portrait: wider lens + raised camera so the whole car fits and stays above trackside walls
+      const baseFov = state === 'menu' ? 41 : 44
+      const fovTarget = lerp(baseFov, 60, portrait)
+      const tanHalf = Math.tan(THREE.MathUtils.degToRad(fovTarget) / 2)
+      const fitRadius = clamp(3.3 / (tanHalf * aspect), 5.7, 11.5)
+      const baseRadius = state === 'menu' ? 5.7 : 5.2
+      // slow cinematic showcase orbit
       const angle = (state === 'menu' ? 0.72 : 0.9) + Math.sin(t * 0.115) * 0.46 + (state === 'finished' ? (t % 100) * 0.05 : 0)
-      const radius = (state === 'menu' ? 5.7 : 5.2) + Math.sin(t * 0.07) * 0.35
-      const height = (state === 'menu' ? 1.32 : 1.15) + Math.sin(t * 0.09) * 0.14
+      const radius = lerp(baseRadius, Math.max(baseRadius, fitRadius), portrait) + Math.sin(t * 0.07) * 0.35
+      const height = lerp(state === 'menu' ? 1.32 : 1.15, 3.6, portrait) + Math.sin(t * 0.09) * 0.14
       const tx = carPos.x + Math.sin(carYaw + angle) * radius
       const tz = carPos.z + Math.cos(carYaw + angle) * radius
       const ty = carPos.y + height
@@ -158,15 +167,24 @@ export class CameraRig {
       this.camPos.x = lerp(this.camPos.x, tx, rate)
       this.camPos.y = lerp(this.camPos.y, ty, rate)
       this.camPos.z = lerp(this.camPos.z, tz, rate)
-      // look slightly to the car's left so the car renders right of centre
-      const lookLeft = state === 'menu' ? 1.75 : 0.0
-      const target = new THREE.Vector3(carPos.x - rx * lookLeft + fx * 0.2, carPos.y + 0.62, carPos.z - rz * lookLeft + fz * 0.2)
+      // wide screens: look to the car's left so it renders right of centre for the menu column.
+      // portrait screens: centre the car and look below it so it sits above the menu panels.
+      const lookLeft = state === 'menu' ? 1.75 * (1 - portrait) : 0.0
+      const lift = portrait * radius * tanHalf * (state === 'menu' ? 0.34 : 0.16)
+      const target = new THREE.Vector3(
+        carPos.x - rx * lookLeft + fx * 0.2,
+        carPos.y + 0.62 - lift,
+        carPos.z - rz * lookLeft + fz * 0.2,
+      )
       this.lookAt.lerp(target, rate)
-      this.fov = lerp(this.fov, state === 'menu' ? 41 : 44, 1 - Math.exp(-dt * 2))
+      this.fov = lerp(this.fov, fovTarget, 1 - Math.exp(-dt * 2))
       this.camera.position.copy(this.camPos)
       this.camera.up.set(0, 1, 0)
       this.camera.lookAt(this.lookAt)
-      this.applyFov(dt)
+      if (Math.abs(this.camera.fov - this.fov) > 0.01) {
+        this.camera.fov = this.fov
+        this.camera.updateProjectionMatrix()
+      }
       this.lastState = state
       return
     }
@@ -175,7 +193,10 @@ export class CameraRig {
       const e = opts.countdownElapsed ?? 0
       const k = smoothstep(1.5, 3.75, e)
       const orbitAngle = Math.PI * 0.78 * (1 - k)
-      const radius = lerp(6.4, 7.9, k)
+      // keep the whole car in frame even when the viewport is narrow
+      const aspect = Math.max(0.3, this.camera.aspect)
+      const fitRadius = 2.75 / (Math.tan(THREE.MathUtils.degToRad(this.effectiveFov(56)) / 2) * aspect)
+      const radius = Math.max(lerp(6.4, 7.9, k), fitRadius)
       const height = lerp(1.55, 3.05, k)
       const ang = carYaw + Math.PI - orbitAngle
       const p = new THREE.Vector3(carPos.x + Math.sin(ang) * radius, carPos.y + height, carPos.z + Math.cos(ang) * radius)
@@ -297,10 +318,19 @@ export class CameraRig {
     this.lastState = state
   }
 
+  /** Vertical FOV after the narrow-screen floor, so portrait viewports keep a usable horizontal view. */
+  private effectiveFov(fov: number) {
+    const aspect = Math.max(0.3, this.camera.aspect)
+    const minHalfHeight = Math.tan(THREE.MathUtils.degToRad(58) / 2)
+    const needed = THREE.MathUtils.radToDeg(2 * Math.atan(minHalfHeight / aspect))
+    return clamp(Math.max(fov, needed), 20, 78)
+  }
+
   private applyFov(dt: number) {
     void dt
-    if (Math.abs(this.camera.fov - this.fov) > 0.01) {
-      this.camera.fov = this.fov
+    const target = this.effectiveFov(this.fov)
+    if (Math.abs(this.camera.fov - target) > 0.01) {
+      this.camera.fov = target
       this.camera.updateProjectionMatrix()
     }
   }

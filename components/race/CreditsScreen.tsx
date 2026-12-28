@@ -23,7 +23,7 @@ export function CreditsScreen({ onBack }: { onBack: () => void }) {
           <p className="kicker">GT SERIES · SEASON 01</p>
           <h2 className="credits-hero__title">APEX RACING</h2>
           <p className="credits-hero__text">
-            A browser-based GT racing simulator: four circuits across the Ligurian hills, ten grand touring cars with
+            A browser-based GT racing simulator: four circuits across the Ligurian hills, fourteen grand touring cars with
             physics-driven performance, six independent AI opponents and fully procedural 3D scenery, audio and interface.
           </p>
           <div className="credits-author">

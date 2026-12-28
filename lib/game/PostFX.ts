@@ -16,7 +16,7 @@ const SSAO_SHADER = {
     uInvProj: { value: new THREE.Matrix4() },
     uTexel: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
     uRadius: { value: 0.9 },
-    uIntensity: { value: 0.95 },
+    uIntensity: { value: 1.05 },
     uTime: { value: 0 },
   },
   vertexShader: /* glsl */ `
@@ -108,12 +108,12 @@ const GRADE_SHADER = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
     uTime: { value: 0 },
-    uVignette: { value: 0.86 },
-    uSaturation: { value: 1.07 },
-    uContrast: { value: 1.035 },
+    uVignette: { value: 0.82 },
+    uSaturation: { value: 1.12 },
+    uContrast: { value: 1.055 },
     uShadowTint: { value: new THREE.Vector3(0.94, 0.985, 1.065) },
     uHighlightTint: { value: new THREE.Vector3(1.055, 1.0, 0.935) },
-    uGrain: { value: 0.014 },
+    uGrain: { value: 0.011 },
     uBlur: { value: 0 },
   },
   vertexShader: /* glsl */ `
@@ -232,7 +232,7 @@ export class PostFX {
     composer.addPass(ssao)
     this.ssaoPass = ssao
 
-    const bloom = new UnrealBloomPass(new THREE.Vector2(this.width, this.height), high ? 0.16 : 0.1, 0.5, 1.05)
+    const bloom = new UnrealBloomPass(new THREE.Vector2(this.width, this.height), high ? 0.24 : 0.12, 0.62, 1.0)
     bloom.enabled = high
     composer.addPass(bloom)
     this.bloomPass = bloom
@@ -277,7 +277,7 @@ export class PostFX {
   setHigh(high: boolean) {
     this.high = high
     this.ssaoPass.enabled = high && !this.softwareGL
-    this.bloomPass.strength = high ? 0.16 : 0.1
+    this.bloomPass.strength = high ? 0.24 : 0.12
   }
 
   render(dt: number, camera: THREE.PerspectiveCamera) {

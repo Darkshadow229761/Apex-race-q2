@@ -163,6 +163,7 @@ export class Environment {
   private reflectionFactor = 1
   private baseEnvIntensity = 0.78
   private shadowQuality: 'off' | 'low' | 'high' = 'high'
+  private sunGlare: THREE.Sprite | null = null
 
   constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, track: Track, quality: EnvironmentQuality) {
     this.track = track
@@ -199,6 +200,35 @@ export class Environment {
     sky.frustumCulled = false
     scene.add(sky)
     this.sky = sky
+
+    // soft additive glare around the sun — sells the low golden-hour light and feeds bloom on high presets
+    {
+      const gc = document.createElement('canvas')
+      gc.width = gc.height = 256
+      const g2 = gc.getContext('2d')!
+      const glow = g2.createRadialGradient(128, 128, 0, 128, 128, 128)
+      glow.addColorStop(0, 'rgba(255, 246, 228, 1)')
+      glow.addColorStop(0.16, 'rgba(255, 216, 164, 0.6)')
+      glow.addColorStop(0.46, 'rgba(255, 172, 112, 0.16)')
+      glow.addColorStop(1, 'rgba(255, 150, 90, 0)')
+      g2.fillStyle = glow
+      g2.fillRect(0, 0, 256, 256)
+      const glareTex = new THREE.CanvasTexture(gc)
+      glareTex.colorSpace = THREE.SRGBColorSpace
+      const glareMat = new THREE.SpriteMaterial({
+        map: glareTex,
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        depthWrite: false,
+        fog: false,
+        opacity: 0.8,
+      })
+      const glare = new THREE.Sprite(glareMat)
+      glare.scale.setScalar(560)
+      glare.frustumCulled = false
+      scene.add(glare)
+      this.sunGlare = glare
+    }
 
     /* ---------------- lights ---------------- */
     const sun = new THREE.DirectionalLight(0xffd2a4, 3.55)
@@ -246,7 +276,7 @@ export class Environment {
       ground.rotation.x = -Math.PI / 2
       ground.position.y = -2.5
       envScene.add(ground)
-      const rt = pmrem.fromScene(envScene, 0.035, 0.1, 300)
+      const rt = pmrem.fromScene(envScene, 0.022, 0.1, 300)
       scene.environment = rt.texture
       scene.environmentIntensity = 0.78
       pmrem.dispose()
@@ -1140,6 +1170,12 @@ export class Environment {
     this.baseEnvIntensity = p.envI
     this.scene.environmentIntensity = this.baseEnvIntensity * this.reflectionFactor
     this.sunLight.position.copy(this.sunDir).multiplyScalar(170)
+    if (this.sunGlare) {
+      const mat = this.sunGlare.material
+      mat.color.setHex(p.sun)
+      mat.opacity = 0.8 * (overcast ? 0.22 : mist ? 0.45 : 1)
+      this.sunGlare.visible = !overcast
+    }
   }
 
   setDrawDistance(factor: number) {
@@ -1193,6 +1229,7 @@ export class Environment {
 
     // keep the huge sky dome centred on the camera
     this.sky.position.set(camera.position.x, 0, camera.position.z)
+    if (this.sunGlare) this.sunGlare.position.copy(camera.position).addScaledVector(this.sunDir, 2400)
     void elapsed
   }
 }
