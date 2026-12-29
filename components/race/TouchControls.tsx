@@ -49,7 +49,8 @@ export function TouchControls({ gameRef, touch }: TouchControlsProps) {
   const paintSteer = useCallback((value: number) => {
     const v = clamp1(value)
     steerRef.current = v
-    if (wheelRef.current) wheelRef.current.style.transform = `rotate(${(v * 150).toFixed(1)}deg)`
+    // positive steer is a left turn, i.e. anticlockwise on the wheel
+    if (wheelRef.current) wheelRef.current.style.transform = `rotate(${(-v * 150).toFixed(1)}deg)`
     if (padRef.current) padRef.current.style.setProperty('--steer', v.toFixed(3))
   }, [])
 
@@ -112,7 +113,7 @@ export function TouchControls({ gameRef, touch }: TouchControlsProps) {
     const dx = e.clientX - steerLastXRef.current
     steerLastXRef.current = e.clientX
     const sens = touchRef.current.sensitivity
-    commitSteer(steerRef.current + (dx / FULL_LOCK_DRAG_PX) * sens)
+    commitSteer(steerRef.current - (dx / FULL_LOCK_DRAG_PX) * sens)
   }
 
   const onSteerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -210,9 +211,10 @@ export function TouchControls({ gameRef, touch }: TouchControlsProps) {
       if (tiltPointerRef.current) return
       const delta = raw - tiltBaseRef.current
       const mag = Math.abs(delta)
-      const value = mag < TILT_DEADZONE_DEG ? 0 : clamp1((delta / TILT_FULL_LOCK_DEG) * touchRef.current.sensitivity)
+      // readAngle tilts positive to the right; positive steer is a left turn
+      const value = mag < TILT_DEADZONE_DEG ? 0 : -clamp1((delta / TILT_FULL_LOCK_DEG) * touchRef.current.sensitivity)
       gameRef.current?.setTiltSteer(value)
-      if (wheelRef.current) wheelRef.current.style.transform = `rotate(${(value * 150).toFixed(1)}deg)`
+      if (wheelRef.current) wheelRef.current.style.transform = `rotate(${(-value * 150).toFixed(1)}deg)`
     }
     window.addEventListener('deviceorientation', onOrientation)
     return () => {

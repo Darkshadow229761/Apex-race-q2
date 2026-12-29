@@ -7,6 +7,7 @@ export type TouchKey = 'left' | 'right' | 'throttle' | 'brake' | 'handbrake'
 export interface InputSample {
   throttle: number
   brake: number
+  /** -1..1, positive steers left: the sign follows the vehicle's positive-yaw-rate (anticlockwise) convention. */
   steer: number
   handbrake: number
 }
@@ -104,7 +105,7 @@ export class InputManager {
     let brake = held('brake') || this.touch.brake ? 1 : 0
     let handbrake = held('handbrake') || this.touch.handbrake ? 1 : 0
     const digitalSteer = clamp(
-      (held('steerRight') ? 1 : 0) - (held('steerLeft') ? 1 : 0) + (this.touch.right ? 1 : 0) - (this.touch.left ? 1 : 0),
+      (held('steerLeft') ? 1 : 0) - (held('steerRight') ? 1 : 0) + (this.touch.left ? 1 : 0) - (this.touch.right ? 1 : 0),
       -1,
       1,
     )
@@ -190,7 +191,8 @@ export class InputManager {
     if (edge(4)) this.onAction('shiftDown')
     const axis = pad.axes[0] ?? 0
     return {
-      steer: Math.abs(axis) > PAD_DEADZONE ? axis : 0,
+      // stick left reports a negative axis value; positive steer is a left turn
+      steer: Math.abs(axis) > PAD_DEADZONE ? -axis : 0,
       throttle: pad.buttons[7]?.value ?? 0,
       brake: pad.buttons[6]?.value ?? 0,
       handbrake: !!pad.buttons[0]?.pressed,
