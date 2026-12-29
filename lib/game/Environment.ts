@@ -71,12 +71,39 @@ interface AtmospherePreset {
   density: number
   exposure: number
   envI: number
+  /** Radiance fold for the sky shader: higher sun = brighter physical radiance, so midday needs a much smaller scale. */
+  skyScale: number
 }
 
-// The Sky shader's radiance is authored for a tone-mapping exposure near 0.6 (three.js' own sky
-// viewer sits around 0.5). Holding exposure there keeps the sky blue with its cloud and sun
-// detail intact instead of clipping to white; light intensities are scaled up to compensate so
-// surfaces land at the same brightness, with direct sun carrying more of it than sky fill.
+// The bundled Sky shader returns physical daylight radiance (vSunE ~ 200 cd/m² scale). Fed straight
+// into an HDR frame that is tone-mapped at a normal exposure, everything within ~30° of the sun
+// clips to a flat white sheet, and the solar disc alone overflows half-float (65504) into Inf, which
+// ACES resolves to a black NaN pixel. Folding the radiance through a soft shoulder first keeps the
+// sky gradient, cloud detail and a warm sun glow inside the tone-mapper's range, and the disc is
+// re-added as a small separate boost so it still reads as the brightest point in frame.
+const SKY_RADIANCE_SCALE = 1.6
+const SKY_RADIANCE_ROLLOFF = 0.55
+const SUN_DISC_BOOST = 2.6
+
+function tameSky(sky: Sky) {
+  const mat = sky.material
+  mat.uniforms.uSkyScale = { value: SKY_RADIANCE_SCALE }
+  mat.uniforms.uSkyRolloff = { value: SKY_RADIANCE_ROLLOFF }
+  mat.uniforms.uSunDiscBoost = { value: SUN_DISC_BOOST }
+  mat.fragmentShader = mat.fragmentShader
+    .replace(
+      'uniform float showSunDisc;',
+      'uniform float showSunDisc;\n\t\t\tuniform float uSkyScale;\n\t\t\tuniform float uSkyRolloff;\n\t\t\tuniform float uSunDiscBoost;',
+    )
+    .replace(
+      'gl_FragColor = vec4( texColor, 1.0 );',
+      'texColor = texColor * uSkyScale;\n\t\t\t\ttexColor = texColor / ( 1.0 + texColor * uSkyRolloff );\n\t\t\t\ttexColor += sundisc * uSunDiscBoost;\n\t\t\t\tgl_FragColor = vec4( texColor, 1.0 );',
+    )
+  mat.needsUpdate = true
+}
+
+// Tone-mapped at normal exposure, so light intensities carry the scene brightness:
+// direct sun does most of the work, sky fill (hemisphere + IBL) stays well below it.
 const TIME_PRESETS: Record<string, AtmospherePreset> = {
   dawn: {
     elev: 11,
@@ -94,6 +121,7 @@ const TIME_PRESETS: Record<string, AtmospherePreset> = {
     density: 0.0011,
     exposure: 0.63,
     envI: 0.8,
+    skyScale: 1.9,
   },
   day: {
     elev: 46,
@@ -111,6 +139,7 @@ const TIME_PRESETS: Record<string, AtmospherePreset> = {
     density: 0.00048,
     exposure: 0.6,
     envI: 0.9,
+    skyScale: 0.18,
   },
   golden: {
     elev: 16.5,
@@ -128,6 +157,7 @@ const TIME_PRESETS: Record<string, AtmospherePreset> = {
     density: 0.00068,
     exposure: 0.62,
     envI: 0.85,
+    skyScale: 1.6,
   },
   dusk: {
     elev: 6.5,
@@ -145,6 +175,7 @@ const TIME_PRESETS: Record<string, AtmospherePreset> = {
     density: 0.00125,
     exposure: 0.62,
     envI: 0.75,
+    skyScale: 2.2,
   },
 }
 
@@ -190,6 +221,7 @@ export class Environment {
     scene.background = this.fogColor.clone()
 
     const sky = new Sky()
+    tameSky(sky)
     sky.scale.setScalar(5200)
     const u = sky.material.uniforms
     u.turbidity.value = 3.2
@@ -264,6 +296,7 @@ export class Environment {
       const pmrem = new THREE.PMREMGenerator(renderer)
       const envScene = new THREE.Scene()
       const envSky = new Sky()
+      tameSky(envSky)
       envSky.scale.setScalar(80)
       const eu = envSky.material.uniforms
       eu.turbidity.value = 3.2
@@ -1150,6 +1183,7 @@ export class Environment {
     const overcast = weather === 'overcast'
     const mist = weather === 'mist'
     const u = this.sky.material.uniforms
+    u.uSkyScale.value = p.skyScale
     u.sunPosition.value.copy(this.sunDir)
     u.turbidity.value = p.turbidity + (overcast ? 2.6 : mist ? 1.6 : 0)
     u.rayleigh.value = p.rayleigh * (overcast ? 0.62 : mist ? 0.8 : 1)

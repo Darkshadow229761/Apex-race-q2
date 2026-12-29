@@ -143,7 +143,8 @@ export function Hud({
       if (throttleRef.current) throttleRef.current.style.transform = `scaleY(${clamp(t.throttle, 0, 1)})`
       if (brakeRef.current) brakeRef.current.style.transform = `scaleY(${clamp(t.brake, 0, 1)})`
       if (slipRef.current) slipRef.current.style.transform = `scaleX(${clamp(t.slip, 0, 1)})`
-      if (steerRef.current) steerRef.current.style.left = `${50 + clamp(t.steerInput, -1, 1) * 46}%`
+      // chassis steer is positive to the left (it is the yaw command), so mirror it to move the marker the way the car turns
+      if (steerRef.current) steerRef.current.style.left = `${50 - clamp(t.steerInput, -1, 1) * 46}%`
 
       if (gapAheadRef.current) {
         gapAheadRef.current.textContent = t.gapAheadSec != null ? `+${t.gapAheadSec.toFixed(3)}` : '—'

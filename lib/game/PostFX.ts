@@ -95,7 +95,9 @@ const SSAO_SHADER = {
         if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0) continue;
         vec3 scenePos = getViewPos(suv);
         float rangeCheck = smoothstep(0.0, 1.0, radius / (abs(p.z - scenePos.z) + 0.0001));
-        occlusion += (sp.z > scenePos.z + 0.035 * radius ? 1.0 : 0.0) * rangeCheck;
+        // Hemisphere samples sit on the camera side of the surface, so a sample is occluded when
+        // the scene at its pixel is closer to the camera than the sample itself (larger view z)
+        occlusion += (scenePos.z > sp.z + 0.035 * radius ? 1.0 : 0.0) * rangeCheck;
       }
       float ao = 1.0 - (occlusion / 12.0) * uIntensity;
       ao = pow(clamp(ao, 0.0, 1.0), 1.35);
@@ -242,10 +244,10 @@ export class PostFX {
     composer.addPass(ssao)
     this.ssaoPass = ssao
 
-    // High threshold so only true HDR peaks (sun glints, brake lights) glow — the sunlit sky and
-    // bright paint stay clean instead of washing the whole frame out in haze
-    this.bloomBase = high ? 0.018 : 0.01
-    const bloom = new UnrealBloomPass(new THREE.Vector2(this.width, this.height), this.bloomBase, 0.2, 15)
+    // Threshold sits just above the brightest sky and paint (the sky shader tops out around 1.8
+    // after its radiance fold), so only the solar disc and hard specular glints bloom softly
+    this.bloomBase = high ? 0.07 : 0.03
+    const bloom = new UnrealBloomPass(new THREE.Vector2(this.width, this.height), this.bloomBase, 0.35, 2.0)
     bloom.enabled = high
     composer.addPass(bloom)
     this.bloomPass = bloom
@@ -295,7 +297,7 @@ export class PostFX {
   setHigh(high: boolean) {
     this.high = high
     this.ssaoPass.enabled = high && !this.softwareGL
-    this.bloomBase = high ? 0.055 : 0.03
+    this.bloomBase = high ? 0.07 : 0.03
     this.bloomPass.strength = this.bloomBase * this.bloomScale
   }
 
