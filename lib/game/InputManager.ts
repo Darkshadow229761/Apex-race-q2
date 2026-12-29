@@ -128,7 +128,9 @@ export class InputManager {
     return {
       throttle: clamp(throttle, 0, 1),
       brake: clamp(brake * opts.brakeSensitivity, 0, 1),
-      steer: clamp(steer, -1, 1),
+      // Every source above reports "right" as positive, but the vehicle model turns left for a
+      // positive yaw command (forward = +Z, yaw grows counter-clockwise). Flip it here once.
+      steer: clamp(-steer, -1, 1),
       handbrake: clamp(handbrake, 0, 1),
     }
   }

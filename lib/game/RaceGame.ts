@@ -225,7 +225,7 @@ export class RaceGame {
     this.aniso = this.qualityHigh ? 8 : 4
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 0.92
+    this.renderer.toneMappingExposure = 0.62
 
     this.scene = new THREE.Scene()
     this.track = new Track(this.trackSpec.points, this.trackSpec.scale)
