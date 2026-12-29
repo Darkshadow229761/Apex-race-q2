@@ -12,9 +12,11 @@ import {
   clamp,
   countdownNumber,
   formatTime,
+  gridSlotFor,
   lerp,
   type CameraMode,
   type DriverConfig,
+  type GridPosition,
 } from './config'
 import {
   DEFAULT_CAR_ID,
@@ -37,6 +39,7 @@ import { InputManager, type DriveAction, type TouchKey } from './InputManager'
 import { Environment } from './Environment'
 import { ParticleSystem, type EmitOptions } from './Particles'
 import { PostFX, detectSoftwareRenderer } from './PostFX'
+import { ReflectionProbe } from './ReflectionProbe'
 import { SkidMarks } from './SkidMarks'
 import { Track } from './Track'
 import { buildTrackScenery, type TrackSceneryHandles } from './TrackScenery'
@@ -87,6 +90,9 @@ export class RaceGame {
   private readonly env: Environment
   private readonly scenery: TrackSceneryHandles
   private readonly postfx: PostFX
+  private readonly probe: ReflectionProbe
+  private probeEnabled = false
+  private readonly probeFocus = new THREE.Vector3()
   private readonly audio = new RaceAudio()
   private readonly skid: SkidMarks
   private readonly smoke: ParticleSystem
@@ -109,6 +115,7 @@ export class RaceGame {
     tractionControl: true,
     stabilityControl: true,
     steeringSensitivity: 1,
+    steeringResponse: 1,
     brakeSensitivity: 1,
   }
   private gfx: GraphicsSettings = { ...GRAPHICS_PRESETS.high, preset: 'auto' }
@@ -189,12 +196,14 @@ export class RaceGame {
       weather: 'clear',
       timeOfDay: 'golden',
       camera: 'CHASE',
+      gridPosition: 'pole',
       assists: {
         transmission: 'auto',
         abs: true,
         tractionControl: true,
         stabilityControl: true,
         steeringSensitivity: 1,
+        steeringResponse: 1,
         brakeSensitivity: 1,
       },
     }
@@ -258,6 +267,7 @@ export class RaceGame {
     this.skid = new SkidMarks(this.scene, 1300)
 
     this.postfx = new PostFX(this.renderer, this.scene, this.rig.camera, this.qualityHigh)
+    this.probe = new ReflectionProbe(this.qualityHigh ? 128 : 64, 0.35, this.rig.camera.far)
 
     // minimap transform (matches Track.mapPoints)
     {
@@ -291,7 +301,7 @@ export class RaceGame {
       lap: 1,
       laps: this.setup.laps,
       completedLaps: 0,
-      position: 7,
+      position: this.player.position,
       totalCars: this.vehicles.length,
       raceTime: 0,
       lapTime: 0,
@@ -392,6 +402,7 @@ export class RaceGame {
     this.player.visual = createCarVisual(cfg, this.aniso)
     this.player.config = cfg
     this.scene.add(this.player.visual.root)
+    this.applyProbeToVisual(this.player.visual.reflective)
     this.applyTunings(this.setup.difficulty)
     return true
   }
@@ -412,6 +423,7 @@ export class RaceGame {
   applySettings(s: GameSettings) {
     this.applyGraphics(s.graphics)
     this.applyDriving(s.driving)
+    this.rig.cameraSensitivity = clamp(s.camera?.sensitivity ?? 1, 0.5, 2)
     this.setAudioVolumes(s.audio)
     this.setBindings(s.controls.bindings)
     this.input.setGamepadEnabled(s.controls.gamepadEnabled)
@@ -432,6 +444,10 @@ export class RaceGame {
       bloom: g.bloom,
       antiAliasing: g.antiAliasing,
     })
+    this.env.setExposureScale(g.exposure ?? 1)
+    this.postfx.setBrightness(g.brightness ?? 1)
+    this.postfx.setBloomScale(g.bloomIntensity ?? 1)
+    this.syncProbe()
     const aniso = g.textureQuality === 'low' ? 1 : this.qualityHigh ? 8 : 4
     if (aniso !== this.aniso) {
       this.aniso = aniso
@@ -450,11 +466,13 @@ export class RaceGame {
     }
     this.rig.camera.far = 1500 + 4700 * clamp(g.drawDistance, 0.4, 1.4)
     this.rig.camera.updateProjectionMatrix()
+    this.probe.setFar(this.rig.camera.far)
     this.resize(this.resizeW, this.resizeH)
   }
 
   applyDriving(d: DrivingSettings) {
     this.driving = { ...d }
+    this.player.steerResponse = clamp(d.steeringResponse ?? 1, 0.4, 2.5)
     this.player.assists = {
       abs: d.abs,
       tractionControl: d.tractionControl,
@@ -575,11 +593,10 @@ export class RaceGame {
 
     for (const { vehicle } of this.ais) vehicle.visual.root.visible = this.aiActive
     if (this.aiActive) {
-      this.ais.forEach(({ driver, vehicle }, i) => {
+      // grid slots already assign every car its starting position (player slot from setup.gridPosition)
+      this.ais.forEach(({ driver }, i) => {
         driver.prepareRace(setup.difficulty, 7001 + this.raceCounter * 131 + i * 977)
-        vehicle.position = i + 1
       })
-      this.player.position = this.vehicles.length
     } else {
       // solo sessions start from pole with the grid hidden
       this.player.resetAt(this.track, 0)
@@ -616,7 +633,6 @@ export class RaceGame {
     for (const { vehicle } of this.ais) vehicle.visual.root.visible = true
     this.aiActive = true
     this.placeOnGrid()
-    this.player.position = 7
     this.rig.setMode('CHASE')
     this.callbacks.onPhase('menu')
   }
@@ -696,6 +712,7 @@ export class RaceGame {
     document.removeEventListener('visibilitychange', this.onVisibility)
     this.input.dispose()
     this.audio.dispose()
+    this.probe.dispose()
     // Do not force-lose the context: React may re-use the same canvas element on remount
     // (StrictMode double effects, track switches), and a lost context cannot render again.
     this.renderer.dispose()
@@ -731,19 +748,60 @@ export class RaceGame {
     }
   }
 
+  /** Grid slot the player should take for the current session, honouring the chosen starting position. */
+  private resolvePlayerSlot(): number {
+    const total = this.vehicles.length
+    // Championship rounds always run a qualification-based grid; other sessions use the selected slot.
+    const pos: GridPosition = this.setup.mode === 'career' ? 'qualifying' : (this.setup.gridPosition ?? 'pole')
+    return gridSlotFor(pos, total)
+  }
+
   private placeOnGrid() {
     // the menu showcases only the selected car — rivals would block the camera when it pulls back
     const showcase = this.phase === 'menu'
+    const total = this.vehicles.length
+    const playerSlot = this.aiActive ? this.resolvePlayerSlot() : 0
+    const aiSlots: number[] = []
+    for (let slot = 0; slot < total; slot++) if (slot !== playerSlot) aiSlots.push(slot)
     this.ais.forEach(({ vehicle }, i) => {
-      vehicle.resetAt(this.track, i)
+      vehicle.resetAt(this.track, aiSlots[i] ?? Math.min(total - 1, i + 1))
       vehicle.visual.root.visible = !showcase
     })
-    this.player.resetAt(this.track, this.ais.length)
+    this.player.resetAt(this.track, playerSlot)
     this.order = this.computeOrder()
     this.order.forEach((v, i) => (v.position = i + 1))
     this.lastPlayerPosition = this.player.position
     this.lastOrderIds = this.order.map((v) => v.id)
     this.fxAcc = this.vehicles.map(() => ({ smoke: 0, dust: 0, launch: 0, exhaust: 0 }))
+  }
+
+  /* ---------------- dynamic reflection probe ---------------- */
+
+  private applyProbeToVisual(materials: THREE.MeshStandardMaterial[]) {
+    const tex = this.probeEnabled ? this.probe.texture : null
+    for (const mat of materials) {
+      if (mat.envMap === tex) continue
+      mat.envMap = tex
+      mat.needsUpdate = true
+    }
+  }
+
+  /** Switches the live cube probe on only when the GPU and quality tier can afford six extra faces. */
+  private syncProbe() {
+    const on = !this.softwareGL && this.qualityHigh && this.gfx.reflections === 'high' && this.adaptiveStep < 2
+    if (on === this.probeEnabled) return
+    this.probeEnabled = on
+    for (const v of this.vehicles) this.applyProbeToVisual(v.visual.reflective)
+    if (on) this.probe.markDirty()
+  }
+
+  private updateProbe(dt: number) {
+    if (!this.probeEnabled) return
+    const moving = this.phase === 'racing' && Math.abs(this.player.vLong) > 8
+    this.probe.setInterval(moving ? 0.18 : 0.4)
+    this.probeFocus.copy(this.player.pos)
+    this.probeFocus.y += 1.15
+    this.probe.update(dt, this.renderer, this.scene, this.probeFocus, [this.player.visual.root])
   }
 
   /* ================================================================ */
@@ -827,8 +885,12 @@ export class RaceGame {
       return
     }
     this.update(dt)
+    this.updateProbe(dt)
     const speedNorm = clamp(Math.abs(this.player.vLong) / this.player.tuning.maxSpeed, 0, 1)
-    this.postfx.setMotionBlur(this.gfx.motionBlur && this.phase === 'racing' ? speedNorm * speedNorm * 0.95 : 0)
+    const blurStrength = clamp(this.gfx.motionBlurStrength ?? 1, 0, 1.5)
+    this.postfx.setMotionBlur(
+      this.gfx.motionBlur && this.phase === 'racing' ? speedNorm * speedNorm * 0.95 * blurStrength : 0,
+    )
     this.postfx.render(dt, this.rig.camera)
     if (this.mirrorEnabled && (this.phase === 'racing' || this.phase === 'countdown')) this.renderMirror()
     this.trackPerformance(rawDt)
@@ -885,6 +947,8 @@ export class RaceGame {
         this.adaptiveCooldown = 8
         this.resize(this.resizeW, this.resizeH)
       }
+      // when the resolution has already dropped twice, stop paying for the cube probe
+      this.syncProbe()
       this.adaptiveTimer = 0
       this.frameTimeAcc = 0
       this.frameCount = 0

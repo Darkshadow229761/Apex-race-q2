@@ -119,6 +119,8 @@ export class Vehicle {
   wrongWayTimer = 0
   resetCooldown = 0
   gridSlot = 0
+  /** Player steering-rack speed multiplier from the settings (0.5 = lazy, 2 = razor sharp). */
+  steerResponse = 1
   wallCooldown = 0
   lastWallImpact = 0
   lastWallSide = 0
@@ -239,7 +241,9 @@ export class Vehicle {
     // steering actuation: the player gets a fast, direct rack that snaps to the input
     // (full lock in ~0.11s, centre return faster, direction changes faster still) while
     // keeping a touch of steering inertia so the wheel never teleports. AI keeps its own pace.
-    const baseSteerRate = this.isPlayer ? Math.max(this.tuning.steerRate * 2.0, 8.5) : this.tuning.steerRate
+    const baseSteerRate = this.isPlayer
+      ? Math.max(this.tuning.steerRate * 2.0, 8.5) * this.steerResponse
+      : this.tuning.steerRate
     const reversing = Math.abs(this.steer) > 0.04 && Math.abs(steerIn) > 0.04 && Math.sign(steerIn) !== Math.sign(this.steer)
     const sRate =
       steerIn === 0

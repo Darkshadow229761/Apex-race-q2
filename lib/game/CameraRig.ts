@@ -16,6 +16,8 @@ function lerpAngle(a: number, b: number, t: number) {
 export class CameraRig {
   readonly camera: THREE.PerspectiveCamera
   mode: CameraMode = 'CHASE'
+  /** User tracking-sensitivity multiplier: higher snaps the chase view to the car faster. */
+  cameraSensitivity = 1
   private camPos = new THREE.Vector3(0, 6, -20)
   private lookAt = new THREE.Vector3()
   private smoothYaw = 0
@@ -216,7 +218,7 @@ export class CameraRig {
     // Camera yaw tracks the chassis tightly: enough damping to stay calm, fast enough
     // that steering input reads as instant on screen.
     const targetCamYaw = carYaw + slipAngle * 0.14
-    const yawRate = state === 'racing' ? lerp(15, 11, speedNorm) : 6
+    const yawRate = (state === 'racing' ? lerp(15, 11, speedNorm) : 6) * this.cameraSensitivity
     this.smoothYaw = lerpAngle(this.smoothYaw, targetCamYaw, 1 - Math.exp(-dt * yawRate))
     const sfx = Math.sin(this.smoothYaw)
     const sfz = Math.cos(this.smoothYaw)
@@ -248,7 +250,7 @@ export class CameraRig {
       )
       // tight follow so the car never lags behind the steering input; accel adds a small
       // pull-away while the position spring itself stays crisp
-      const followRate = (cinematic ? 2.4 : lerp(11, 14, speedNorm)) - Math.max(0, accelKick) * 1.2
+      const followRate = (cinematic ? 2.4 : lerp(11, 14, speedNorm) * this.cameraSensitivity) - Math.max(0, accelKick) * 1.2
       const r = 1 - Math.exp(-dt * Math.max(0.8, followRate))
       this.camPos.lerp(desired, r)
       this.camPos.x += this.shake.x + this.kick.x
@@ -261,7 +263,7 @@ export class CameraRig {
         carPos.y + (cinematic ? 0.8 : 0.95) + speedNorm * 0.1,
         carPos.z + fz * lookAhead + player.vz * 0.07,
       )
-      this.lookAt.lerp(lookTarget, 1 - Math.exp(-dt * (cinematic ? 3.2 : 11 + speedNorm * 4)))
+      this.lookAt.lerp(lookTarget, 1 - Math.exp(-dt * (cinematic ? 3.2 : (11 + speedNorm * 4) * this.cameraSensitivity)))
 
       // blend from another camera mode smoothly for the first fraction of a second
       const renderPos = this.modeBlend < 1 ? this.modeFrom.clone().lerp(this.camPos, smoothstep(0, 1, this.modeBlend)) : this.camPos

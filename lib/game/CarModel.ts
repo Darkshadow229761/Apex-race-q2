@@ -326,6 +326,8 @@ export interface CarVisual {
   root: THREE.Group
   lean: THREE.Group
   wheels: WheelVisual[]
+  /** Glossy paint, glass and metal materials that receive the live reflection probe. */
+  reflective: THREE.MeshStandardMaterial[]
   brakeMat: THREE.MeshStandardMaterial
   numberMat: THREE.MeshStandardMaterial
   setSteer: (steerRad: number) => void
@@ -360,21 +362,25 @@ export function createCarVisual(config: DriverConfig, anisotropy = 4): CarVisual
   const lean = new THREE.Group()
   root.add(lean)
 
+  // Two-layer automotive finish: base metallic coat under a thin glossy clear coat.
   const paint = new THREE.MeshPhysicalMaterial({
     color: livery.primary,
     metalness: livery.metallic,
     roughness: livery.roughness,
     clearcoat: 1,
-    clearcoatRoughness: 0.035,
-    envMapIntensity: 1.35,
+    clearcoatRoughness: 0.028,
+    ior: 1.5,
+    specularIntensity: 1,
+    envMapIntensity: 1.2,
   })
   const stripePaint = new THREE.MeshPhysicalMaterial({
     color: livery.stripeColor,
     metalness: 0.4,
     roughness: 0.24,
     clearcoat: 1,
-    clearcoatRoughness: 0.04,
-    envMapIntensity: 1.25,
+    clearcoatRoughness: 0.035,
+    ior: 1.5,
+    envMapIntensity: 1.15,
     side: THREE.DoubleSide,
     polygonOffset: true,
     polygonOffsetFactor: -2,
@@ -385,8 +391,9 @@ export function createCarVisual(config: DriverConfig, anisotropy = 4): CarVisual
     metalness: 0.45,
     roughness: 0.26,
     clearcoat: 1,
-    clearcoatRoughness: 0.04,
-    envMapIntensity: 1.2,
+    clearcoatRoughness: 0.035,
+    ior: 1.5,
+    envMapIntensity: 1.12,
   })
   const carbon = new THREE.MeshStandardMaterial({
     map: c.carbon,
@@ -404,11 +411,12 @@ export function createCarVisual(config: DriverConfig, anisotropy = 4): CarVisual
   })
   const glass = new THREE.MeshPhysicalMaterial({
     color: 0x070d14,
-    metalness: 0.86,
-    roughness: 0.055,
+    metalness: 0.8,
+    roughness: 0.05,
     clearcoat: 1,
-    clearcoatRoughness: 0.03,
-    envMapIntensity: 2.1,
+    clearcoatRoughness: 0.025,
+    ior: 1.52,
+    envMapIntensity: 1.75,
     transparent: true,
     opacity: 0.94,
   })
@@ -811,10 +819,24 @@ export function createCarVisual(config: DriverConfig, anisotropy = 4): CarVisual
   blob.renderOrder = 2
   root.add(blob)
 
+  const reflective: THREE.MeshStandardMaterial[] = [
+    paint,
+    stripePaint,
+    accentPaint,
+    carbon,
+    carbonMatte,
+    glass,
+    darkMetal,
+    rimMat,
+    discMat,
+    caliperMat,
+  ]
+
   const api: CarVisual = {
     root,
     lean,
     wheels,
+    reflective,
     brakeMat,
     numberMat,
     setSteer(steerRad: number) {

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { RotateCcw } from 'lucide-react'
-import { formatTime, type CameraMode } from '@/lib/game/config'
+import { GRID_POSITION_OPTIONS, formatTime, type CameraMode, type GridPosition } from '@/lib/game/config'
 import {
   DEFAULT_CAR_ID,
   DEFAULT_TRACK_ID,
@@ -60,6 +60,7 @@ const DEFAULT_ASSISTS: RaceAssists = {
   tractionControl: true,
   stabilityControl: true,
   steeringSensitivity: 1,
+  steeringResponse: 1,
   brakeSensitivity: 1,
 }
 
@@ -74,8 +75,13 @@ function buildDefaultSetup(): RaceSetup {
     weather: 'clear',
     timeOfDay: 'golden',
     camera: 'CHASE',
+    gridPosition: 'pole',
     assists: { ...DEFAULT_ASSISTS },
   }
+}
+
+function isGridPosition(value: unknown): value is GridPosition {
+  return GRID_POSITION_OPTIONS.some((g) => g.id === value)
 }
 
 function loadSetup(): RaceSetup {
@@ -98,6 +104,7 @@ function loadSetup(): RaceSetup {
       weather: s.weather === 'overcast' || s.weather === 'mist' || s.weather === 'clear' ? s.weather : base.weather,
       timeOfDay: s.timeOfDay === 'dawn' || s.timeOfDay === 'day' || s.timeOfDay === 'dusk' || s.timeOfDay === 'golden' ? s.timeOfDay : base.timeOfDay,
       camera: s.camera ?? 'CHASE',
+      gridPosition: isGridPosition(s.gridPosition) ? s.gridPosition : base.gridPosition,
       assists: { ...DEFAULT_ASSISTS, ...(s.assists ?? {}) },
     }
   } catch {
@@ -443,6 +450,8 @@ export function RaceExperience() {
   const changeSetup = useCallback((patch: Partial<RaceSetup>) => {
     setSetup((prev) => {
       const next = { ...prev, ...patch }
+      // switching into a quick race from a championship round restores the pole default
+      if (patch.mode === 'race' && next.gridPosition === 'qualifying') next.gridPosition = 'pole'
       setupRef.current = next
       return next
     })
@@ -682,6 +691,7 @@ export function RaceExperience() {
       launchRace({
         ...setupRef.current,
         mode: 'career',
+        gridPosition: 'qualifying',
         trackId: round.trackId,
         laps: round.laps,
         difficulty: round.difficulty,
@@ -743,6 +753,7 @@ export function RaceExperience() {
       const next: RaceSetup = {
         ...setupRef.current,
         mode: 'career',
+        gridPosition: 'qualifying',
         trackId: round.trackId,
         laps: round.laps,
         difficulty: round.difficulty,

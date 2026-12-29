@@ -25,6 +25,35 @@ export const CAMERA_META: Record<CameraMode, { label: string; blurb: string }> =
   COCKPIT: { label: 'COCKPIT', blurb: 'Driver eye-line view' },
   CINEMATIC: { label: 'CINEMATIC', blurb: 'Floating broadcast cam' },
 }
+export type GridPosition = 'pole' | 'frontRow' | 'middle' | 'last' | 'random' | 'qualifying'
+
+export const GRID_POSITION_OPTIONS: { id: GridPosition; label: string; blurb: string; slotLabel: string }[] = [
+  { id: 'pole', label: 'POLE POSITION', slotLabel: 'P1', blurb: 'P1 — the whole grid lines up behind you' },
+  { id: 'frontRow', label: 'FRONT ROW', slotLabel: 'P2', blurb: 'P2 — outside of the front row' },
+  { id: 'middle', label: 'MIDDLE GRID', slotLabel: 'P4', blurb: 'P4 — mid-pack start in the middle of the grid' },
+  { id: 'last', label: 'LAST POSITION', slotLabel: 'P7', blurb: 'P7 — back of the grid, slice your way forward' },
+  { id: 'random', label: 'RANDOM', slotLabel: 'P?', blurb: 'A random slot on the grid each time you start' },
+  { id: 'qualifying', label: 'QUALIFICATION-BASED', slotLabel: 'P7', blurb: 'Championship seeding — no qualifying lap, so you line up last' },
+]
+
+/** 0-based grid slot for a starting position; slot 0 is pole. */
+export function gridSlotFor(position: GridPosition, total: number, rand: () => number = Math.random): number {
+  const last = Math.max(0, total - 1)
+  switch (position) {
+    case 'pole':
+      return 0
+    case 'frontRow':
+      return Math.min(1, last)
+    case 'middle':
+      return Math.floor(total / 2)
+    case 'last':
+    case 'qualifying':
+      return last
+    case 'random':
+      return Math.min(last, Math.floor(rand() * total))
+  }
+}
+
 export type Difficulty = 'rookie' | 'pro' | 'ace'
 
 export const DIFFICULTY_META: Record<

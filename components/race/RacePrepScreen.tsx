@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react'
 import { ChevronRight, Flag, Lock, Play } from 'lucide-react'
-import { DIFFICULTY_META, formatTime, type Difficulty } from '@/lib/game/config'
+import { DIFFICULTY_META, GRID_POSITION_OPTIONS, formatTime, type Difficulty, type GridPosition } from '@/lib/game/config'
 import {
   CARS,
   LAPS_OPTIONS,
@@ -40,7 +40,7 @@ const MODE_COPY: Record<RaceMode, { kicker: string; title: string; cta: string; 
     kicker: 'RACE PREP · GT CHALLENGE',
     title: 'Race Setup',
     cta: 'START RACE',
-    note: '7-car grid · you start P7 · six independent AI opponents',
+    note: '7-car grid · you start on pole · six independent AI opponents',
   },
   career: {
     kicker: 'CAREER · CHAMPIONSHIP ROUND',
@@ -85,6 +85,12 @@ export function RacePrepScreen({
   const locked = setup.mode === 'career' && careerRound != null
   const carMax = useMemo(() => Math.max(...CARS.map((c) => getCarStats(c).hp)), [])
   const topMax = useMemo(() => Math.max(...CARS.map((c) => getCarStats(c).topSpeedKmh)), [])
+  const gridId: GridPosition = setup.gridPosition ?? 'pole'
+  const gridOption = GRID_POSITION_OPTIONS.find((g) => g.id === gridId) ?? GRID_POSITION_OPTIONS[0]
+  const raceNote =
+    setup.mode === 'race'
+      ? `7-car grid · ${gridOption.id === 'random' ? 'random grid slot' : `you start ${gridOption.slotLabel}`} · six independent AI opponents`
+      : copy.note
 
   return (
     <section className="screen prep" aria-label="Race preparation">
@@ -222,6 +228,39 @@ export function RacePrepScreen({
 
           {!isSolo ? (
             <div className="opt-block">
+              <span className="opt-label">STARTING POSITION</span>
+              {setup.mode === 'career' ? (
+                <>
+                  <span className="opt-static">QUALIFICATION-BASED · P7</span>
+                  <span className="opt-hint">
+                    Championship rounds set your grid slot from qualification — no pole advantage, race your way forward.
+                  </span>
+                </>
+              ) : (
+                <>
+                  <div className="choice-grid" role="radiogroup" aria-label="Starting position">
+                    {GRID_POSITION_OPTIONS.map((g) => (
+                      <button
+                        key={g.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={gridId === g.id}
+                        className={`choice${gridId === g.id ? ' is-active' : ''}`}
+                        title={g.blurb}
+                        onClick={() => onChange({ gridPosition: g.id })}
+                      >
+                        {g.label}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="opt-hint">{gridOption.blurb}</span>
+                </>
+              )}
+            </div>
+          ) : null}
+
+          {!isSolo ? (
+            <div className="opt-block">
               <span className="opt-label">OPPONENTS · 6 AI CARS</span>
               <Segmented
                 label="Opponent difficulty"
@@ -288,7 +327,7 @@ export function RacePrepScreen({
 
       <footer className="prep-foot">
         <span className="prep-foot__note">
-          <Flag aria-hidden="true" size={14} /> {copy.note}
+          <Flag aria-hidden="true" size={14} /> {raceNote}
         </span>
         <button type="button" className="btn btn--primary btn--lg" onClick={onStart}>
           <Play aria-hidden="true" size={18} fill="currentColor" />

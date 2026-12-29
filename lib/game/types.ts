@@ -1,4 +1,4 @@
-import type { CameraMode, Difficulty } from './config'
+import type { CameraMode, Difficulty, GridPosition } from './config'
 import type { TimeOfDayId, WeatherId } from './catalog'
 
 export type RacePhase = 'loading' | 'menu' | 'countdown' | 'racing' | 'finished'
@@ -10,6 +10,7 @@ export interface RaceAssists {
   tractionControl: boolean
   stabilityControl: boolean
   steeringSensitivity: number
+  steeringResponse: number
   brakeSensitivity: number
 }
 
@@ -23,6 +24,7 @@ export interface RaceSetup {
   weather: WeatherId
   timeOfDay: TimeOfDayId
   camera: CameraMode
+  gridPosition: GridPosition
   assists: RaceAssists
 }
 

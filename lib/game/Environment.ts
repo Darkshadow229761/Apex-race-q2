@@ -73,74 +73,76 @@ interface AtmospherePreset {
   envI: number
 }
 
+// Soft, balanced daylight: direct sun stays moderate and exposure does the rest, so
+// asphalt, kerbs and paint keep their detail instead of clipping to white.
 const TIME_PRESETS: Record<string, AtmospherePreset> = {
   dawn: {
     elev: 11,
     az: 118,
     sun: 0xffb27a,
-    sunI: 2.35,
+    sunI: 1.25,
     hemiSky: 0x9fb4d8,
     hemiGround: 0x4c4038,
-    hemiI: 0.56,
+    hemiI: 0.64,
     turbidity: 4.2,
     rayleigh: 2.3,
     mie: 0.011,
-    clouds: 0.52,
+    clouds: 0.56,
     fog: 0xcdb4b0,
     density: 0.0011,
-    exposure: 0.86,
-    envI: 0.62,
+    exposure: 0.98,
+    envI: 0.72,
   },
   day: {
     elev: 46,
     az: 196,
     sun: 0xfff3dc,
-    sunI: 3.55,
+    sunI: 1.85,
     hemiSky: 0x9ec4ef,
     hemiGround: 0x63564a,
-    hemiI: 0.8,
-    turbidity: 2.4,
+    hemiI: 0.84,
+    turbidity: 2.6,
     rayleigh: 1.1,
     mie: 0.004,
-    clouds: 0.34,
+    clouds: 0.42,
     fog: 0xc9d6e2,
     density: 0.00048,
-    exposure: 0.88,
-    envI: 0.82,
+    exposure: 1.0,
+    envI: 0.86,
   },
   golden: {
     elev: 16.5,
     az: 226,
     sun: 0xffd2a4,
-    sunI: 3.55,
+    sunI: 1.65,
     hemiSky: 0xa9c2e6,
     hemiGround: 0x5b4c3a,
-    hemiI: 0.62,
-    turbidity: 3.2,
+    hemiI: 0.68,
+    turbidity: 3.4,
     rayleigh: 1.45,
     mie: 0.0066,
-    clouds: 0.46,
+    clouds: 0.52,
     fog: 0xd2b192,
     density: 0.00068,
-    exposure: 0.92,
-    envI: 0.78,
+    exposure: 1.02,
+    envI: 0.82,
   },
   dusk: {
     elev: 6.5,
     az: 252,
     sun: 0xff8a52,
-    sunI: 2.0,
+    sunI: 1.1,
     hemiSky: 0x7e8fb8,
     hemiGround: 0x3d322c,
-    hemiI: 0.46,
+    hemiI: 0.52,
     turbidity: 5.2,
     rayleigh: 2.7,
     mie: 0.012,
     clouds: 0.58,
     fog: 0xb38983,
     density: 0.00125,
-    exposure: 0.82,
-    envI: 0.56,
+    exposure: 0.96,
+    envI: 0.64,
   },
 }
 
@@ -161,7 +163,9 @@ export class Environment {
   private baseFogDensity = 0.00068
   private drawDistance = 1
   private reflectionFactor = 1
-  private baseEnvIntensity = 0.78
+  private baseEnvIntensity = 0.82
+  private exposureScale = 1
+  private lastPresetExposure = 1.02
   private shadowQuality: 'off' | 'low' | 'high' = 'high'
   private sunGlare: THREE.Sprite | null = null
 
@@ -177,7 +181,7 @@ export class Environment {
     renderer.shadowMap.enabled = true
     renderer.shadowMap.type = THREE.PCFSoftShadowMap
     renderer.toneMapping = THREE.ACESFilmicToneMapping
-    renderer.toneMappingExposure = 0.92
+    renderer.toneMappingExposure = 1.02
 
     /* ---------------- atmosphere ---------------- */
     scene.fog = new THREE.FogExp2(this.fogColor.getHex(), 0.00068)
@@ -221,17 +225,17 @@ export class Environment {
         transparent: true,
         depthWrite: false,
         fog: false,
-        opacity: 0.42,
+        opacity: 0.18,
       })
       const glare = new THREE.Sprite(glareMat)
-      glare.scale.setScalar(560)
+      glare.scale.setScalar(440)
       glare.frustumCulled = false
       scene.add(glare)
       this.sunGlare = glare
     }
 
     /* ---------------- lights ---------------- */
-    const sun = new THREE.DirectionalLight(0xffd2a4, 3.55)
+    const sun = new THREE.DirectionalLight(0xffd2a4, 1.65)
     sun.position.copy(this.sunDir).multiplyScalar(170)
     sun.castShadow = true
     sun.shadow.mapSize.set(quality.shadowSize, quality.shadowSize)
@@ -247,7 +251,7 @@ export class Environment {
     scene.add(sun.target)
     this.sunLight = sun
 
-    const hemi = new THREE.HemisphereLight(0xa9c2e6, 0x5b4c3a, 0.62)
+    const hemi = new THREE.HemisphereLight(0xa9c2e6, 0x5b4c3a, 0.68)
     scene.add(hemi)
     this.hemiLight = hemi
     const fill = new THREE.AmbientLight(0xffe3c8, 0.1)
@@ -278,7 +282,7 @@ export class Environment {
       envScene.add(ground)
       const rt = pmrem.fromScene(envScene, 0.022, 0.1, 300)
       scene.environment = rt.texture
-      scene.environmentIntensity = 0.78
+      scene.environmentIntensity = 0.82
       pmrem.dispose()
     }
 
@@ -1152,10 +1156,10 @@ export class Environment {
     u.cloudDensity.value = clamp(p.clouds + (overcast ? 0.34 : mist ? 0.12 : 0), 0, 1)
 
     this.sunLight.color.setHex(p.sun)
-    this.sunLight.intensity = p.sunI * (overcast ? 0.5 : mist ? 0.72 : 1)
+    this.sunLight.intensity = p.sunI * (overcast ? 0.62 : mist ? 0.8 : 1)
     this.hemiLight.color.setHex(p.hemiSky)
     this.hemiLight.groundColor.setHex(p.hemiGround)
-    this.hemiLight.intensity = p.hemiI * (overcast ? 1.12 : 1)
+    this.hemiLight.intensity = p.hemiI * (overcast ? 1.08 : 1)
 
     this.fogColor.setHex(p.fog)
     const fog = this.scene.fog
@@ -1166,16 +1170,23 @@ export class Environment {
       fogExp.density = this.baseFogDensity / this.drawDistance
     }
     if (this.scene.background instanceof THREE.Color) this.scene.background.copy(this.fogColor)
-    this.renderer.toneMappingExposure = p.exposure + (overcast ? 0.02 : mist ? 0.05 : 0)
+    this.lastPresetExposure = p.exposure + (overcast ? 0.04 : mist ? 0.06 : 0)
+    this.renderer.toneMappingExposure = this.lastPresetExposure * this.exposureScale
     this.baseEnvIntensity = p.envI
     this.scene.environmentIntensity = this.baseEnvIntensity * this.reflectionFactor
     this.sunLight.position.copy(this.sunDir).multiplyScalar(170)
     if (this.sunGlare) {
       const mat = this.sunGlare.material
       mat.color.setHex(p.sun)
-      mat.opacity = 0.42 * (overcast ? 0.22 : mist ? 0.45 : 1)
+      mat.opacity = 0.18 * (overcast ? 0.2 : mist ? 0.4 : 1)
       this.sunGlare.visible = !overcast
     }
+  }
+
+  /** User exposure trim, multiplied on top of the atmosphere's balanced exposure. */
+  setExposureScale(scale: number) {
+    this.exposureScale = clamp(scale, 0.5, 1.6)
+    this.renderer.toneMappingExposure = this.lastPresetExposure * this.exposureScale
   }
 
   setDrawDistance(factor: number) {

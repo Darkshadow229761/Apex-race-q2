@@ -119,6 +119,46 @@ function GraphicsPanel({ settings, onChange }: PanelProps) {
 
       <section className="settings-group">
         <h3 className="settings-group__title">Lighting &amp; Effects</h3>
+        <SliderRow
+          label="Exposure"
+          hint="Tone-mapping exposure — lower it if bright tarmac blows out"
+          value={g.exposure ?? 1}
+          min={0.6}
+          max={1.4}
+          step={0.05}
+          onChange={(v) => set({ exposure: v })}
+          format={(v) => `${Math.round(v * 100)}%`}
+        />
+        <SliderRow
+          label="Brightness"
+          hint="Display brightness trim applied after colour grading"
+          value={g.brightness ?? 1}
+          min={0.7}
+          max={1.3}
+          step={0.02}
+          onChange={(v) => set({ brightness: v })}
+          format={(v) => `${Math.round(v * 100)}%`}
+        />
+        <SliderRow
+          label="Bloom Intensity"
+          hint="Strength of the soft highlight glow"
+          value={g.bloomIntensity ?? 1}
+          min={0}
+          max={1.5}
+          step={0.05}
+          onChange={(v) => set({ bloomIntensity: v })}
+          format={(v) => `${Math.round(v * 100)}%`}
+        />
+        <SliderRow
+          label="Motion Blur"
+          hint="Strength of the radial speed blur at high velocity"
+          value={g.motionBlurStrength ?? 1}
+          min={0}
+          max={1.5}
+          step={0.05}
+          onChange={(v) => set({ motionBlurStrength: v })}
+          format={(v) => `${Math.round(v * 100)}%`}
+        />
         <div className="field-row">
           <div className="field-row__text">
             <span className="field-row__label">Shadow Quality</span>
@@ -250,6 +290,16 @@ function DrivingPanel({ settings, onChange }: PanelProps) {
           format={(v) => `${v.toFixed(2)}×`}
         />
         <SliderRow
+          label="Steering Response"
+          hint="How fast the steering rack reaches full lock — higher is sharper"
+          value={d.steeringResponse ?? 1}
+          min={0.5}
+          max={2}
+          step={0.05}
+          onChange={(v) => set({ steeringResponse: v })}
+          format={(v) => `${v.toFixed(2)}×`}
+        />
+        <SliderRow
           label="Brake Sensitivity"
           hint="Scales brake pedal input"
           value={d.brakeSensitivity}
@@ -257,6 +307,16 @@ function DrivingPanel({ settings, onChange }: PanelProps) {
           max={1.5}
           step={0.05}
           onChange={(v) => set({ brakeSensitivity: v })}
+          format={(v) => `${v.toFixed(2)}×`}
+        />
+        <SliderRow
+          label="Camera Sensitivity"
+          hint="How tightly the chase camera tracks steering and direction changes"
+          value={settings.camera?.sensitivity ?? 1}
+          min={0.5}
+          max={2}
+          step={0.05}
+          onChange={(v) => onChange({ ...settings, camera: { ...settings.camera, sensitivity: v } })}
           format={(v) => `${v.toFixed(2)}×`}
         />
       </section>

@@ -54,7 +54,8 @@ const SSAO_SHADER = {
     void main() {
       vec3 color = texture2D(tDiffuse, vUv).rgb;
       float d0 = texture2D(tDepth, vUv).x;
-      if (d0 > 0.99999) {
+      // Skip AO when the depth buffer is empty or unreadable (some drivers return NaN) instead of blacking out the frame
+      if (!(d0 > 0.00001) || d0 > 0.99999) {
         gl_FragColor = vec4(color, 1.0);
         return;
       }
@@ -108,12 +109,13 @@ const GRADE_SHADER = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
     uTime: { value: 0 },
-    uVignette: { value: 0.9 },
-    uSaturation: { value: 1.06 },
-    uContrast: { value: 1.04 },
-    uShadowTint: { value: new THREE.Vector3(0.965, 0.99, 1.03) },
-    uHighlightTint: { value: new THREE.Vector3(1.03, 1.005, 0.96) },
-    uGrain: { value: 0.006 },
+    uVignette: { value: 0.93 },
+    uSaturation: { value: 1.03 },
+    uContrast: { value: 1.03 },
+    uGain: { value: 1 },
+    uShadowTint: { value: new THREE.Vector3(0.975, 0.995, 1.025) },
+    uHighlightTint: { value: new THREE.Vector3(1.022, 1.005, 0.972) },
+    uGrain: { value: 0.004 },
     uBlur: { value: 0 },
   },
   vertexShader: /* glsl */ `
@@ -129,6 +131,7 @@ const GRADE_SHADER = {
     uniform float uVignette;
     uniform float uSaturation;
     uniform float uContrast;
+    uniform float uGain;
     uniform vec3 uShadowTint;
     uniform vec3 uHighlightTint;
     uniform float uGrain;
@@ -161,6 +164,8 @@ const GRADE_SHADER = {
         c.b = texture2D(tDiffuse, vUv - ca).b;
       }
 
+      // display brightness trim — a plain gain in display space keeps mid-tones neutral
+      c *= uGain;
       float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
       float toneMix = smoothstep(0.015, 0.75, l);
       c *= mix(uShadowTint, uHighlightTint, toneMix);
@@ -204,6 +209,8 @@ export class PostFX {
   readonly softwareGL: boolean
   private width = 1
   private height = 1
+  private bloomBase: number
+  private bloomScale = 1
 
   constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, high: boolean) {
     this.renderer = renderer
@@ -216,11 +223,14 @@ export class PostFX {
 
     const depthTexture = new THREE.DepthTexture(this.width, this.height)
     depthTexture.type = THREE.UnsignedIntType
+    // hardware MSAA on the HDR target smooths thin geometry (wires, kerbs, wings) that SMAA alone misses
+    const samples = high ? Math.min(4, renderer.capabilities.maxSamples || 0) : 0
     const rt = new THREE.WebGLRenderTarget(this.width, this.height, {
       type: THREE.HalfFloatType,
       depthBuffer: true,
       depthTexture,
       stencilBuffer: false,
+      samples,
     })
 
     const composer = new EffectComposer(renderer, rt)
@@ -232,8 +242,10 @@ export class PostFX {
     composer.addPass(ssao)
     this.ssaoPass = ssao
 
-    // Subtle highlight roll-off only — no neon halo around sunlit metal or kerbs
-    const bloom = new UnrealBloomPass(new THREE.Vector2(this.width, this.height), high ? 0.1 : 0.05, 0.5, 1.06)
+    // High threshold so only true HDR peaks (sun glints, brake lights) glow — the sunlit sky and
+    // bright paint stay clean instead of washing the whole frame out in haze
+    this.bloomBase = high ? 0.018 : 0.01
+    const bloom = new UnrealBloomPass(new THREE.Vector2(this.width, this.height), this.bloomBase, 0.2, 15)
     bloom.enabled = high
     composer.addPass(bloom)
     this.bloomPass = bloom
@@ -260,8 +272,13 @@ export class PostFX {
     this.gradePass.uniforms.uBlur.value = Math.max(0, Math.min(1.2, amount))
   }
 
-  setBloomStrength(strength: number) {
-    this.bloomPass.strength = strength
+  setBrightness(gain: number) {
+    this.gradePass.uniforms.uGain.value = Math.max(0.5, Math.min(1.6, gain))
+  }
+
+  setBloomScale(scale: number) {
+    this.bloomScale = Math.max(0, Math.min(2, scale))
+    this.bloomPass.strength = this.bloomBase * this.bloomScale
   }
 
   setSize(width: number, height: number, pixelRatio: number) {
@@ -278,11 +295,16 @@ export class PostFX {
   setHigh(high: boolean) {
     this.high = high
     this.ssaoPass.enabled = high && !this.softwareGL
-    this.bloomPass.strength = high ? 0.1 : 0.05
+    this.bloomBase = high ? 0.055 : 0.03
+    this.bloomPass.strength = this.bloomBase * this.bloomScale
   }
 
   render(dt: number, camera: THREE.PerspectiveCamera) {
     const u = this.ssaoPass.uniforms
+    // The composer ping-pongs between two HDR targets, so point AO at the depth of the buffer
+    // RenderPass just drew the scene into — sampling any other depth is stale (or a feedback loop).
+    const sceneDepth = this.composer.readBuffer.depthTexture
+    if (sceneDepth) u.tDepth.value = sceneDepth
     u.cameraNear.value = camera.near
     u.cameraFar.value = camera.far
     u.uProj.value.copy(camera.projectionMatrix)

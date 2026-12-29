@@ -18,6 +18,14 @@ export interface GraphicsSettings {
   drawDistance: number
   textureQuality: TextureQuality
   fpsLimit: number
+  /** Multiplier on the colour grade gain (1 = neutral). */
+  brightness: number
+  /** Multiplier on the tone-mapping exposure (1 = neutral). */
+  exposure: number
+  /** Multiplier on bloom strength (0 = none). */
+  bloomIntensity: number
+  /** Multiplier on radial speed blur (0 = none). */
+  motionBlurStrength: number
 }
 
 export interface DrivingSettings {
@@ -26,7 +34,13 @@ export interface DrivingSettings {
   tractionControl: boolean
   stabilityControl: boolean
   steeringSensitivity: number
+  steeringResponse: number
   brakeSensitivity: number
+}
+
+export interface CameraSettings {
+  /** Higher values tighten the chase camera tracking. */
+  sensitivity: number
 }
 
 export interface AudioSettings {
@@ -73,6 +87,7 @@ export interface InterfaceSettings {
 export interface GameSettings {
   graphics: GraphicsSettings
   driving: DrivingSettings
+  camera: CameraSettings
   audio: AudioSettings
   controls: ControlSettings
   touch: TouchSettings
@@ -92,6 +107,10 @@ export const GRAPHICS_PRESETS: Record<Exclude<QualityPreset, 'custom' | 'auto'>,
     drawDistance: 0.65,
     textureQuality: 'low',
     fpsLimit: 60,
+    brightness: 1,
+    exposure: 1,
+    bloomIntensity: 0,
+    motionBlurStrength: 0,
   },
   medium: {
     preset: 'medium',
@@ -105,6 +124,10 @@ export const GRAPHICS_PRESETS: Record<Exclude<QualityPreset, 'custom' | 'auto'>,
     drawDistance: 0.85,
     textureQuality: 'high',
     fpsLimit: 60,
+    brightness: 1,
+    exposure: 1,
+    bloomIntensity: 1,
+    motionBlurStrength: 0,
   },
   high: {
     preset: 'high',
@@ -118,6 +141,10 @@ export const GRAPHICS_PRESETS: Record<Exclude<QualityPreset, 'custom' | 'auto'>,
     drawDistance: 1,
     textureQuality: 'high',
     fpsLimit: 0,
+    brightness: 1,
+    exposure: 1,
+    bloomIntensity: 1,
+    motionBlurStrength: 0,
   },
   ultra: {
     preset: 'ultra',
@@ -131,6 +158,10 @@ export const GRAPHICS_PRESETS: Record<Exclude<QualityPreset, 'custom' | 'auto'>,
     drawDistance: 1.25,
     textureQuality: 'high',
     fpsLimit: 0,
+    brightness: 1,
+    exposure: 1,
+    bloomIntensity: 1,
+    motionBlurStrength: 1,
   },
 }
 
@@ -172,7 +203,11 @@ export const DEFAULT_SETTINGS: GameSettings = {
     tractionControl: true,
     stabilityControl: true,
     steeringSensitivity: 1,
+    steeringResponse: 1,
     brakeSensitivity: 1,
+  },
+  camera: {
+    sensitivity: 1,
   },
   audio: {
     master: 0.65,
@@ -214,6 +249,7 @@ function mergeSettings(raw: Partial<GameSettings> | null | undefined): GameSetti
   return {
     graphics: { ...DEFAULT_SETTINGS.graphics, ...(r.graphics ?? {}), preset: validPreset },
     driving: { ...DEFAULT_SETTINGS.driving, ...(r.driving ?? {}) },
+    camera: { ...DEFAULT_SETTINGS.camera, ...(r.camera ?? {}) },
     audio: { ...DEFAULT_SETTINGS.audio, ...(r.audio ?? {}) },
     controls: {
       bindings: { ...DEFAULT_BINDINGS, ...(r.controls?.bindings ?? {}) },
