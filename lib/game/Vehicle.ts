@@ -110,6 +110,11 @@ export class Vehicle {
   finishPosition = 0
   position = 1
   topSpeed = 0
+  /** 0..2 — sectors completed in the current lap */
+  sector = 0
+  sectorStart = 0
+  lastSectors: (number | null)[] = [null, null, null]
+  bestSectors: (number | null)[] = [null, null, null]
   cleanLap = true
   wrongWayTimer = 0
   resetCooldown = 0
@@ -170,6 +175,10 @@ export class Vehicle {
     this.finishPosition = 0
     this.position = slot + 1
     this.topSpeed = 0
+    this.sector = 0
+    this.sectorStart = 0
+    this.lastSectors = [null, null, null]
+    this.bestSectors = [null, null, null]
     this.cleanLap = true
     this.wrongWayTimer = 0
     this.resetCooldown = 0
@@ -227,8 +236,17 @@ export class Vehicle {
       throttle *= 0.45
     }
 
-    // steering input smoothing
-    const sRate = steerIn === 0 ? this.tuning.steerRate * 1.7 : this.tuning.steerRate
+    // steering actuation: the player gets a fast, direct rack that snaps to the input
+    // (full lock in ~0.11s, centre return faster, direction changes faster still) while
+    // keeping a touch of steering inertia so the wheel never teleports. AI keeps its own pace.
+    const baseSteerRate = this.isPlayer ? Math.max(this.tuning.steerRate * 2.0, 8.5) : this.tuning.steerRate
+    const reversing = Math.abs(this.steer) > 0.04 && Math.abs(steerIn) > 0.04 && Math.sign(steerIn) !== Math.sign(this.steer)
+    const sRate =
+      steerIn === 0
+        ? baseSteerRate * 1.9
+        : reversing
+          ? baseSteerRate * 1.6
+          : baseSteerRate * (this.isPlayer ? 1.15 : 1)
     const maxStep = sRate * dt
     this.steer += clamp(steerIn - this.steer, -maxStep, maxStep)
 
@@ -330,7 +348,7 @@ export class Vehicle {
     }
     const maxYaw = speedAbs > 0.35 ? latLimit / Math.max(speedAbs, 2.5) : 0
     const targetYawRate = clamp(rawYaw, -maxYaw, maxYaw)
-    const yawResponse = (handbrakeSlide ? 6.5 : 10.5) * (this.offTrack ? 0.8 : 1)
+    const yawResponse = (handbrakeSlide ? 6.5 : this.isPlayer ? 17 : 10.5) * (this.offTrack ? 0.8 : 1)
     this.yawRate += (targetYawRate - this.yawRate) * (1 - Math.exp(-dt * yawResponse))
     this.yawRate *= Math.exp(-dt * (handbrakeSlide ? 0.5 : 0.85))
     this.yaw += this.yawRate * dt
@@ -346,7 +364,10 @@ export class Vehicle {
 
     // lateral grip removes sideways velocity, capped by the friction circle
     const latRate =
-      (handbrakeSlide ? 2.8 : 9.2) * (0.6 + 0.4 * surfaceGrip) * (this.offTrack ? 0.62 : 1) * (assists.stabilityControl ? 1.1 : 1)
+      (handbrakeSlide ? 2.8 : this.isPlayer ? 12 : 9.2) *
+      (0.6 + 0.4 * surfaceGrip) *
+      (this.offTrack ? 0.62 : 1) *
+      (assists.stabilityControl ? 1.1 : 1)
     const maxDrop = latLimit * dt
     let drop = finalLat * (1 - Math.exp(-dt * latRate))
     if (Math.abs(drop) > maxDrop) drop = Math.sign(drop) * maxDrop
@@ -518,16 +539,18 @@ export class Vehicle {
     const v = this.visual
     v.root.position.copy(this.pos)
     v.root.rotation.y = this.yaw
-    // body roll and pitch from actual accelerations
-    const rollTarget = clamp(this.latAccel / 24, -1, 1) * 0.055
-    const pitchTarget = clamp(this.longAccel / 30, -1, 1) * 0.035 - (this.burn * 0.012 * (throttle > 0.4 ? 1 : 0))
-    const k = dt > 0 ? 1 - Math.exp(-dt * 9) : 1
+    // body roll, pitch and heave from the actual accelerations the chassis is generating
+    const rollTarget = clamp(this.latAccel / 22, -1, 1) * 0.062
+    const pitchTarget = clamp(this.longAccel / 26, -1, 1) * 0.042 - this.burn * 0.014 * (throttle > 0.4 ? 1 : 0)
+    const k = dt > 0 ? 1 - Math.exp(-dt * 13) : 1
     v.lean.rotation.z = lerp(v.lean.rotation.z, rollTarget, k)
     v.lean.rotation.x = lerp(v.lean.rotation.x, pitchTarget, k)
-    // suspension jiggle over kerbs / off-road
-    const jiggle = this.bump * 0.012 * Math.sin(performance.now() * 0.03)
-    v.lean.position.y = jiggle
-    v.lean.position.x = -this.latAccel * 0.0007
+    // suspension travel: squat under power, dive under braking, jiggle over kerbs / off-road
+    const now = performance.now()
+    const heave = clamp(-this.longAccel / 34, -1, 1) * 0.018
+    const kerbJiggle = this.bump > 0 ? this.bump * 0.016 * Math.sin(now * 0.031) : 0
+    v.lean.position.y = lerp(v.lean.position.y, heave + kerbJiggle, k)
+    v.lean.position.x = lerp(v.lean.position.x, -this.latAccel * 0.0009, k)
   }
 
   get kmh() {

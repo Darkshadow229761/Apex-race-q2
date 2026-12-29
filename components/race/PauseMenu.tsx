@@ -77,7 +77,7 @@ export function PauseMenu({
     { id: 'restart', label: 'RESTART RACE', hint: 'Reset the grid and session clock', action: onRestart },
     { id: 'camera', label: 'CAMERA SETTINGS', hint: 'Views, HUD mode and photo mode', view: 'camera' },
     { id: 'driving', label: 'DRIVING ASSISTS', hint: 'Transmission, ABS, traction and stability', view: 'driving' },
-    { id: 'controls', label: 'CONTROLS', hint: 'Key bindings and gamepad', view: 'controls' },
+    { id: 'controls', label: 'CONTROLS', hint: 'Key bindings, gamepad and touch', view: 'controls' },
     { id: 'graphics', label: 'GRAPHICS', hint: 'Quality preset and effects', view: 'graphics' },
     { id: 'audio', label: 'AUDIO', hint: 'Mix levels', view: 'audio' },
     { id: 'car', label: 'CHANGE CAR', hint: 'Exit the race and open the garage', action: onChangeCar },

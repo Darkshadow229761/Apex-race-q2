@@ -1,8 +1,10 @@
-export type QualityPreset = 'low' | 'medium' | 'high' | 'ultra' | 'custom'
+export type QualityPreset = 'auto' | 'low' | 'medium' | 'high' | 'ultra' | 'custom'
 export type ShadowQuality = 'off' | 'low' | 'high'
 export type TextureQuality = 'low' | 'high'
 export type HudMode = 'minimal' | 'telemetry' | 'hidden'
 export type Transmission = 'auto' | 'manual'
+export type TouchSteerMode = 'wheel' | 'buttons' | 'tilt'
+export type TouchLayout = 'standard' | 'mirrored'
 
 export interface GraphicsSettings {
   preset: QualityPreset
@@ -57,6 +59,12 @@ export interface ControlSettings {
   gamepadEnabled: boolean
 }
 
+export interface TouchSettings {
+  steerMode: TouchSteerMode
+  sensitivity: number
+  layout: TouchLayout
+}
+
 export interface InterfaceSettings {
   hudMode: HudMode
   rearViewMirror: boolean
@@ -67,10 +75,11 @@ export interface GameSettings {
   driving: DrivingSettings
   audio: AudioSettings
   controls: ControlSettings
+  touch: TouchSettings
   ui: InterfaceSettings
 }
 
-export const GRAPHICS_PRESETS: Record<Exclude<QualityPreset, 'custom'>, GraphicsSettings> = {
+export const GRAPHICS_PRESETS: Record<Exclude<QualityPreset, 'custom' | 'auto'>, GraphicsSettings> = {
   low: {
     preset: 'low',
     resolutionScale: 0.65,
@@ -156,7 +165,7 @@ export const CONTROL_ACTIONS: { id: ControlAction; label: string; group: 'drivin
 ]
 
 export const DEFAULT_SETTINGS: GameSettings = {
-  graphics: { ...GRAPHICS_PRESETS.high },
+  graphics: { ...GRAPHICS_PRESETS.high, preset: 'auto' },
   driving: {
     transmission: 'auto',
     abs: true,
@@ -177,6 +186,11 @@ export const DEFAULT_SETTINGS: GameSettings = {
     bindings: { ...DEFAULT_BINDINGS },
     gamepadEnabled: true,
   },
+  touch: {
+    steerMode: 'wheel',
+    sensitivity: 1,
+    layout: 'standard',
+  },
   ui: {
     hudMode: 'minimal',
     rearViewMirror: false,
@@ -185,16 +199,27 @@ export const DEFAULT_SETTINGS: GameSettings = {
 
 const STORAGE_KEY = 'apex.settings.v1'
 
+/** Picks a starting quality tier for the device; the Auto preset then adapts resolution live. */
+export function resolveAutoGraphics(device?: { coarse: boolean; cores: number }): GraphicsSettings {
+  const coarse = device?.coarse ?? (typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches)
+  const cores = device?.cores ?? (typeof navigator !== 'undefined' ? navigator.hardwareConcurrency ?? 8 : 8)
+  const tier: 'low' | 'medium' | 'high' = coarse ? (cores >= 8 ? 'medium' : 'low') : cores <= 4 ? 'medium' : 'high'
+  return { ...GRAPHICS_PRESETS[tier], preset: 'auto' }
+}
+
 function mergeSettings(raw: Partial<GameSettings> | null | undefined): GameSettings {
   const r = raw ?? {}
+  const preset = r.graphics?.preset
+  const validPreset = preset && (preset === 'auto' || preset === 'custom' || preset in GRAPHICS_PRESETS) ? preset : DEFAULT_SETTINGS.graphics.preset
   return {
-    graphics: { ...DEFAULT_SETTINGS.graphics, ...(r.graphics ?? {}), preset: r.graphics?.preset ?? DEFAULT_SETTINGS.graphics.preset },
+    graphics: { ...DEFAULT_SETTINGS.graphics, ...(r.graphics ?? {}), preset: validPreset },
     driving: { ...DEFAULT_SETTINGS.driving, ...(r.driving ?? {}) },
     audio: { ...DEFAULT_SETTINGS.audio, ...(r.audio ?? {}) },
     controls: {
       bindings: { ...DEFAULT_BINDINGS, ...(r.controls?.bindings ?? {}) },
       gamepadEnabled: r.controls?.gamepadEnabled ?? DEFAULT_SETTINGS.controls.gamepadEnabled,
     },
+    touch: { ...DEFAULT_SETTINGS.touch, ...(r.touch ?? {}) },
     ui: { ...DEFAULT_SETTINGS.ui, ...(r.ui ?? {}) },
   }
 }
@@ -220,6 +245,7 @@ export function saveSettings(settings: GameSettings): void {
 }
 
 export function applyGraphicsPreset(settings: GameSettings, preset: Exclude<QualityPreset, 'custom'>): GameSettings {
+  if (preset === 'auto') return { ...settings, graphics: resolveAutoGraphics() }
   return { ...settings, graphics: { ...GRAPHICS_PRESETS[preset] } }
 }
 

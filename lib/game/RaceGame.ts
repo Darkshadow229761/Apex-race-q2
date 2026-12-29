@@ -5,12 +5,14 @@ import { CameraRig, type RigState } from './CameraRig'
 import { createCarVisual } from './CarModel'
 import {
   AI_DRIVERS,
+  COUNTDOWN_DURATION,
   DIFFICULTY_META,
   DRIVERS,
+  GO_FLASH_DURATION,
   clamp,
+  countdownNumber,
   formatTime,
   lerp,
-  smoothstep,
   type CameraMode,
   type DriverConfig,
 } from './config'
@@ -24,7 +26,6 @@ import {
   type TrackSpec,
 } from './catalog'
 import {
-  DEFAULT_BINDINGS,
   GRAPHICS_PRESETS,
   type AudioSettings,
   type DrivingSettings,
@@ -32,6 +33,7 @@ import {
   type GraphicsSettings,
   type KeyBindings,
 } from './settings'
+import { InputManager, type DriveAction, type TouchKey } from './InputManager'
 import { Environment } from './Environment'
 import { ParticleSystem, type EmitOptions } from './Particles'
 import { PostFX, detectSoftwareRenderer } from './PostFX'
@@ -54,7 +56,6 @@ import { Vehicle, type StepResult } from './Vehicle'
 import type { AudioState } from './Audio'
 
 const FIXED_DT = 1 / 120
-const COUNTDOWN_DURATION = 4.4
 const AUTO_DRIVER_TUNING = { engineAccel: 14.25, maxSpeed: 87, maxKmh: 313, gripScale: 1.0, brakeScale: 1.0, steerRate: 4.5, reverseMax: 11 }
 
 interface FxAccumulator {
@@ -101,9 +102,7 @@ export class RaceGame {
   private playerCarId = DEFAULT_CAR_ID
   private playerPaintId = ''
   private aiActive = true
-  private bindings: KeyBindings = { ...DEFAULT_BINDINGS }
-  private gamepadEnabled = true
-  private padPrev: boolean[] = []
+  private readonly input = new InputManager((action) => this.handleDriveAction(action))
   private driving: DrivingSettings = {
     transmission: 'auto',
     abs: true,
@@ -112,7 +111,8 @@ export class RaceGame {
     steeringSensitivity: 1,
     brakeSensitivity: 1,
   }
-  private gfx: GraphicsSettings = { ...GRAPHICS_PRESETS.high }
+  private gfx: GraphicsSettings = { ...GRAPHICS_PRESETS.high, preset: 'auto' }
+  private autoQuality = true
   private fpsLimit = 0
   private fpsAcc = 0
   private aniso = 4
@@ -134,14 +134,11 @@ export class RaceGame {
   private order: Vehicle[] = []
   private lastOrderIds: string[] = []
   private lastPlayerPosition = 7
-  private lastLightStage = -1
   private lastCountNumber = 0
   private clock = new THREE.Clock()
   private raf = 0
   private running = true
 
-  private keys = new Set<string>()
-  private touch = { left: false, right: false, throttle: false, brake: false, handbrake: false }
   private fxAcc: FxAccumulator[] = []
   private lastGear = new Map<string, number>()
   private lastWallFx = new Map<string, number>()
@@ -157,6 +154,7 @@ export class RaceGame {
   private frameTimeAcc = 0
   private frameCount = 0
   private adaptiveStep = 0
+  private adaptiveCooldown = 0
 
   private telemetry: Telemetry
   private mapT = { minX: 0, minZ: 0, scale: 1, ox: 0, oy: 0 }
@@ -302,6 +300,9 @@ export class RaceGame {
       sessionBest: null,
       countdown: 0,
       goFlash: false,
+      sector: 1,
+      lastSector: null,
+      bestSector: null,
       cameraMode: 'CHASE',
       offTrack: false,
       slip: 0,
@@ -330,9 +331,7 @@ export class RaceGame {
 
     // ---- resize + input ----
     this.resize(canvas.clientWidth || window.innerWidth, canvas.clientHeight || window.innerHeight)
-    window.addEventListener('keydown', this.onKeyDown, { passive: false })
-    window.addEventListener('keyup', this.onKeyUp)
-    window.addEventListener('blur', this.onBlur)
+    window.addEventListener('blur', this.onWindowBlur)
     document.addEventListener('visibilitychange', this.onVisibility)
 
     this.clock.start()
@@ -415,12 +414,15 @@ export class RaceGame {
     this.applyDriving(s.driving)
     this.setAudioVolumes(s.audio)
     this.setBindings(s.controls.bindings)
-    this.gamepadEnabled = s.controls.gamepadEnabled
+    this.input.setGamepadEnabled(s.controls.gamepadEnabled)
     this.mirrorEnabled = s.ui.rearViewMirror
   }
 
   applyGraphics(g: GraphicsSettings) {
     this.gfx = { ...g }
+    this.autoQuality = g.preset === 'auto'
+    this.adaptiveStep = 0
+    this.adaptiveCooldown = 0
     this.fpsLimit = Math.max(0, g.fpsLimit)
     this.env.setShadowQuality(g.shadowQuality)
     this.env.setReflections(g.reflections)
@@ -474,7 +476,7 @@ export class RaceGame {
   }
 
   setBindings(b: KeyBindings) {
-    this.bindings = { ...b }
+    this.input.setBindings(b)
   }
 
   setMirrorEnabled(enabled: boolean) {
@@ -487,6 +489,7 @@ export class RaceGame {
     this.photoMode = on
     this.rig.setPhotoMode(on)
     this.audio.setPaused(on || this.paused)
+    this.input.setSuspended(on || this.paused)
   }
 
   orbitPhoto(dYaw: number, dPitch: number) {
@@ -553,13 +556,12 @@ export class RaceGame {
     this.resultsShown = false
     this.sessionBest = null
     this.sessionBestVehicle = null
-    this.lastLightStage = -1
     this.lastCountNumber = 0
     this.collisionCooldown = 0
     this.lastGear.clear()
     this.lastWallFx.clear()
-    this.keys.clear()
-    this.touch = { left: false, right: false, throttle: false, brake: false, handbrake: false }
+    this.input.clear(false)
+    this.input.setSuspended(false)
 
     this.aiActive = setup.mode === 'race' || setup.mode === 'career'
     if (!this.aiActive) this.setup.laps = 99
@@ -610,8 +612,7 @@ export class RaceGame {
     this.resultsShown = false
     this.scenery.setStartLights(0)
     this.skid.clear()
-    this.keys.clear()
-    this.touch = { left: false, right: false, throttle: false, brake: false, handbrake: false }
+    this.input.setSuspended(true)
     for (const { vehicle } of this.ais) vehicle.visual.root.visible = true
     this.aiActive = true
     this.placeOnGrid()
@@ -631,12 +632,8 @@ export class RaceGame {
     this.paused = paused
     this.audio.setPaused(paused)
     this.callbacks.onPause?.(paused)
-    if (paused) {
-      this.keys.clear()
-      this.touch = { left: false, right: false, throttle: false, brake: false, handbrake: false }
-    } else {
-      this.clock.getDelta()
-    }
+    this.input.setSuspended(paused || this.photoMode)
+    if (!paused) this.clock.getDelta()
   }
 
   cycleCamera(): CameraMode {
@@ -652,8 +649,23 @@ export class RaceGame {
     this.audio.setVolumes(v)
   }
 
-  setTouch(key: 'left' | 'right' | 'throttle' | 'brake' | 'handbrake', pressed: boolean) {
-    this.touch[key] = pressed
+  setTouch(key: TouchKey, pressed: boolean) {
+    this.input.setTouch(key, pressed)
+  }
+
+  /** Analog steering from the touch wheel or the device tilt sensor (-1..1, null = released). */
+  setTouchSteer(value: number | null) {
+    this.input.setTouchSteer(value)
+  }
+
+  setTiltSteer(value: number | null) {
+    this.input.setTiltSteer(value)
+  }
+
+  /** Skip the remaining countdown straight to green. */
+  skipCountdown() {
+    if (this.phase !== 'countdown' || this.paused) return
+    this.dropGreen()
   }
 
   resize(width: number, height: number) {
@@ -672,7 +684,7 @@ export class RaceGame {
   }
 
   private resolutionScale() {
-    const adaptive = [1, 0.86, 0.74, 0.64][Math.min(this.adaptiveStep, 3)]
+    const adaptive = this.autoQuality ? [1, 0.84, 0.7, 0.58][Math.min(this.adaptiveStep, 3)] : 1
     const scale = adaptive * clamp(this.gfx.resolutionScale, 0.4, 1.2)
     return this.softwareGL ? Math.min(0.7, scale) : scale
   }
@@ -680,10 +692,9 @@ export class RaceGame {
   dispose() {
     this.running = false
     cancelAnimationFrame(this.raf)
-    window.removeEventListener('keydown', this.onKeyDown)
-    window.removeEventListener('keyup', this.onKeyUp)
-    window.removeEventListener('blur', this.onBlur)
+    window.removeEventListener('blur', this.onWindowBlur)
     document.removeEventListener('visibilitychange', this.onVisibility)
+    this.input.dispose()
     this.audio.dispose()
     // Do not force-lose the context: React may re-use the same canvas element on remount
     // (StrictMode double effects, track switches), and a lost context cannot render again.
@@ -739,21 +750,17 @@ export class RaceGame {
   /* Input                                                            */
   /* ================================================================ */
 
-  private onKeyDown = (e: KeyboardEvent) => {
-    const el = e.target as HTMLElement | null
-    const tag = el?.tagName
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
-    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault()
-    if (e.repeat) {
-      this.keys.add(e.code)
-      return
-    }
-    this.keys.add(e.code)
+  private handleDriveAction(action: DriveAction) {
     if (this.paused || this.photoMode) return
-    if (e.code === this.bindings.camera) this.cycleCamera()
-    if (e.code === this.bindings.reset && this.phase === 'racing') this.resetPlayer()
-    if (e.code === this.bindings.shiftUp) this.player.shift(1)
-    if (e.code === this.bindings.shiftDown) this.player.shift(-1)
+    if (action === 'camera') {
+      if (this.phase === 'racing' || this.phase === 'countdown' || this.phase === 'finished') this.cycleCamera()
+    } else if (action === 'reset') {
+      if (this.phase === 'racing') this.resetPlayer()
+    } else if (action === 'shiftUp') {
+      if (this.phase === 'racing' || this.phase === 'countdown') this.player.shift(1)
+    } else if (action === 'shiftDown') {
+      if (this.phase === 'racing' || this.phase === 'countdown') this.player.shift(-1)
+    }
   }
 
   resetPlayer() {
@@ -762,18 +769,13 @@ export class RaceGame {
     this.emitEvent('reset', 'RETURNED TO TRACK', 'Stay on the black stuff', 'neutral')
   }
 
-  private onKeyUp = (e: KeyboardEvent) => {
-    this.keys.delete(e.code)
-  }
-
-  private onBlur = () => {
-    this.keys.clear()
-    this.touch = { left: false, right: false, throttle: false, brake: false, handbrake: false }
+  private onWindowBlur = () => {
+    this.input.clear()
   }
 
   private onVisibility = () => {
     if (document.hidden) {
-      this.keys.clear()
+      this.input.clear()
       if ((this.phase === 'racing' || this.phase === 'countdown') && !this.paused) {
         this.setPaused(true)
       }
@@ -781,54 +783,14 @@ export class RaceGame {
   }
 
   private readPlayerInput() {
-    const k = this.keys
-    const t = this.touch
-    const b = this.bindings
-    let steer = (k.has(b.steerRight) ? 1 : 0) - (k.has(b.steerLeft) ? 1 : 0)
-    let throttle = k.has(b.throttle) ? 1 : 0
-    let brake = k.has(b.brake) ? 1 : 0
-    let handbrake = k.has(b.handbrake) ? 1 : 0
-
-    const pad = this.readGamepad()
-    if (pad) {
-      steer = clamp(steer + pad.steer, -1, 1)
-      throttle = Math.max(throttle, pad.throttle)
-      brake = Math.max(brake, pad.brake)
-      if (pad.handbrake) handbrake = 1
-    }
-
-    this.player.input.throttle = clamp(throttle, 0, 1)
-    this.player.input.brake = clamp(brake * this.driving.brakeSensitivity, 0, 1)
-    this.player.input.steer = clamp(steer * this.driving.steeringSensitivity, -1, 1)
-    this.player.input.handbrake = this.phase === 'racing' ? handbrake : 0
-  }
-
-  private readGamepad() {
-    if (!this.gamepadEnabled || typeof navigator === 'undefined' || !navigator.getGamepads) return null
-    let pad: Gamepad | null = null
-    for (const p of navigator.getGamepads()) {
-      if (p && p.connected) {
-        pad = p
-        break
-      }
-    }
-    if (!pad) return null
-    const edge = (i: number) => {
-      const cur = !!pad!.buttons[i]?.pressed
-      const prev = this.padPrev[i] ?? false
-      this.padPrev[i] = cur
-      return cur && !prev
-    }
-    if (edge(1)) this.cycleCamera()
-    if (edge(2) && this.phase === 'racing') this.resetPlayer()
-    if (edge(5)) this.player.shift(1)
-    if (edge(4)) this.player.shift(-1)
-    return {
-      steer: Math.abs(pad.axes[0] ?? 0) > 0.08 ? (pad.axes[0] ?? 0) : 0,
-      throttle: pad.buttons[7]?.value ?? 0,
-      brake: pad.buttons[6]?.value ?? 0,
-      handbrake: !!pad.buttons[0]?.pressed,
-    }
+    const s = this.input.sample({
+      steeringSensitivity: this.driving.steeringSensitivity,
+      brakeSensitivity: this.driving.brakeSensitivity,
+    })
+    this.player.input.throttle = s.throttle
+    this.player.input.brake = s.brake
+    this.player.input.steer = s.steer
+    this.player.input.handbrake = this.phase === 'racing' ? s.handbrake : 0
   }
 
   /* ================================================================ */
@@ -901,7 +863,8 @@ export class RaceGame {
   }
 
   private trackPerformance(rawDt: number) {
-    if (this.phase !== 'racing') {
+    if (this.adaptiveCooldown > 0) this.adaptiveCooldown = Math.max(0, this.adaptiveCooldown - rawDt)
+    if (this.phase !== 'racing' || !this.autoQuality) {
       this.adaptiveTimer = 0
       this.frameTimeAcc = 0
       this.frameCount = 0
@@ -910,10 +873,16 @@ export class RaceGame {
     this.frameTimeAcc += rawDt
     this.frameCount++
     this.adaptiveTimer += rawDt
-    if (this.adaptiveTimer > 2.5) {
+    if (this.adaptiveTimer > 2.2) {
       const avg = this.frameTimeAcc / Math.max(1, this.frameCount)
-      if (avg > 1 / 42 && this.adaptiveStep < 3) {
+      if (avg > 1 / 48 && this.adaptiveStep < 3) {
+        // drop internal resolution first — the cheapest way to hold a playable frame rate
         this.adaptiveStep++
+        this.adaptiveCooldown = 5
+        this.resize(this.resizeW, this.resizeH)
+      } else if (avg < 1 / 59 && this.adaptiveStep > 0 && this.adaptiveCooldown <= 0) {
+        this.adaptiveStep--
+        this.adaptiveCooldown = 8
         this.resize(this.resizeW, this.resizeH)
       }
       this.adaptiveTimer = 0
@@ -942,7 +911,6 @@ export class RaceGame {
   private updateMenu(dt: number) {
     this.phaseTime += dt
     this.audio.setMenuMusic(true)
-    this.readPlayerInput()
     this.player.input.throttle = 0
     this.player.input.brake = 0
     this.player.input.steer = 0
@@ -982,17 +950,11 @@ export class RaceGame {
       if (v.isPlayer || this.aiActive) v.step(dt, this.track, true)
     }
 
-    // F1-style light pods fill up one by one, then hold before lights out
-    const stage = t < 0.55 ? 0 : Math.min(5, Math.floor((t - 0.55) / 0.56) + 1)
-    if (stage !== this.lastLightStage) {
-      this.lastLightStage = stage
-      this.scenery.setStartLights(stage, 1)
-      if (stage > 0) this.audio.beep(250 + stage * 22, 0.055, 0.09, 'square')
-    }
-    const countNum = t < 1.65 ? 3 : t < 2.75 ? 2 : t < 3.85 ? 1 : 0
+    // short 3 · 2 · 1 countdown straight to green — no lights-out ceremony
+    const countNum = countdownNumber(t)
     if (countNum !== this.lastCountNumber) {
       this.lastCountNumber = countNum
-      if (countNum > 0) this.audio.beep(countNum === 1 ? 560 : 470, 0.13, 0.17)
+      if (countNum > 0) this.audio.beep(countNum === 1 ? 620 : 520, 0.12, 0.17)
     }
 
     this.rig.update(dt, 'countdown', this.player, { countdownElapsed: t, speedNorm: 0 })
@@ -1019,13 +981,15 @@ export class RaceGame {
     this.raceTime = 0
     this.aiClock = 0
     this.accumulator = 0
-    this.scenery.setStartLights(0)
-    this.audio.beep(880, 0.42, 0.26, 'triangle')
+    this.audio.beep(880, 0.36, 0.24, 'triangle')
     this.audio.chime([660, 880], 0.05, 0.1)
     for (const v of this.vehicles) {
       v.lapStart = 0
+      v.sector = 0
+      v.sectorStart = 0
       v.input.handbrake = 0
     }
+    this.accumulator = 0
     this.lastOrderIds = this.computeOrder().map((v) => v.id)
     this.lastPlayerPosition = this.player.position
     this.clock.getDelta()
@@ -1063,7 +1027,10 @@ export class RaceGame {
         if (res.wallImpact > 2.6) this.onWallImpact(v, res)
       }
       if (this.aiActive) this.resolveCarCollisions()
-      if (this.phase === 'racing') this.processLapLogic()
+      if (this.phase === 'racing') {
+        this.processLapLogic()
+        this.processSectors()
+      }
       this.accumulator -= step
       steps++
       if (this.finishPending) break
@@ -1111,6 +1078,8 @@ export class RaceGame {
       while (v.lap < completed && v.lap < laps) {
         const lapTime = this.raceTime - v.lapStart
         v.lapStart = this.raceTime
+        v.sectorStart = this.raceTime
+        v.sector = 0
         v.lap += 1
         v.lastLap = lapTime
         v.lapTimes.push(lapTime)
@@ -1142,6 +1111,37 @@ export class RaceGame {
         }
       }
       if (this.finishPending) break
+    }
+  }
+
+  /** Three timing sectors per lap; splits are stored per car and surfaced in telemetry/HUD. */
+  private processSectors() {
+    const L = this.track.length
+    const sectorLen = L / 3
+    for (const v of this.vehicles) {
+      if (v.finished) continue
+      const lapDist = v.totalDist - v.lap * L
+      if (lapDist <= 0) continue
+      const idx = Math.min(2, Math.floor(lapDist / sectorLen))
+      while (v.sector < idx) {
+        const sIdx = v.sector
+        const split = Math.max(0, this.raceTime - v.sectorStart)
+        v.lastSectors[sIdx] = split
+        const prevBest = v.bestSectors[sIdx]
+        const isBest = prevBest == null || split < prevBest
+        if (isBest) v.bestSectors[sIdx] = split
+        v.sectorStart = this.raceTime
+        v.sector = sIdx + 1
+        // S3 lands with the lap time, so only S1/S2 get a live pop-up
+        if (v === this.player && sIdx < 2 && this.raceTime > 3 && split > 1) {
+          this.emitEvent(
+            'sector',
+            `S${sIdx + 1} · ${formatTime(split)}`,
+            prevBest != null && isBest ? 'PERSONAL BEST SECTOR' : undefined,
+            prevBest != null && isBest ? 'good' : 'neutral',
+          )
+        }
+      }
     }
   }
 
@@ -1699,8 +1699,12 @@ export class RaceGame {
     t.topSpeed = p.topSpeed
     t.resetCooldown = p.resetCooldown
     t.finalLap = this.aiActive && this.phase === 'racing' && p.lap === laps - 1
-    t.goFlash = this.phase === 'racing' && this.raceTime < 0.95
-    t.countdown = this.phase === 'countdown' ? (this.phaseTime < 1.65 ? 3 : this.phaseTime < 2.75 ? 2 : this.phaseTime < 3.85 ? 1 : 0) : 0
+    t.goFlash = this.phase === 'racing' && this.raceTime < GO_FLASH_DURATION
+    t.countdown = this.phase === 'countdown' ? countdownNumber(this.phaseTime) : 0
+    const curSector = Math.min(2, p.sector)
+    t.sector = curSector + 1
+    t.lastSector = curSector > 0 ? p.lastSectors[curSector - 1] : null
+    t.bestSector = curSector > 0 ? p.bestSectors[curSector - 1] : null
 
     if (ahead) {
       const gapM = ahead.totalDist - p.totalDist
@@ -1751,7 +1755,18 @@ export class RaceGame {
         slip: this.player.slip,
         gear: this.player.gear,
         rpm: this.player.rpm,
+        steer: this.player.steer,
+        yawRate: this.player.yawRate,
+        input: { ...this.player.input },
+        sector: this.player.sector,
+        lastSectors: [...this.player.lastSectors],
       },
+      camera: {
+        pos: this.rig.camera.position.toArray(),
+        fov: this.rig.camera.fov,
+      },
+      adaptiveStep: this.adaptiveStep,
+      autoQuality: this.autoQuality,
       cars: this.vehicles.map((v) => ({
         id: v.id,
         pos: v.pos.toArray(),

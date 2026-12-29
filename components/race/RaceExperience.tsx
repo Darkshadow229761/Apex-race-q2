@@ -25,7 +25,7 @@ import {
   type CareerState,
   type StandingRow,
 } from '@/lib/game/progress'
-import { DEFAULT_SETTINGS, GRAPHICS_PRESETS, loadSettings, saveSettings, type GameSettings, type HudMode } from '@/lib/game/settings'
+import { DEFAULT_SETTINGS, loadSettings, resolveAutoGraphics, saveSettings, type GameSettings, type HudMode } from '@/lib/game/settings'
 import type {
   MenuInfo,
   RaceAssists,
@@ -208,19 +208,19 @@ export function RaceExperience() {
     const loaded = loadSettings()
     const coarse = window.matchMedia('(pointer: coarse)').matches
     const cores = navigator.hardwareConcurrency ?? 8
-    const autoPreset = coarse ? (cores >= 8 ? 'medium' : 'low') : cores <= 4 ? 'medium' : 'high'
     let stored = false
     let migrated = false
     try {
       stored = !!window.localStorage.getItem('apex.settings.v1')
-      migrated = !!window.localStorage.getItem('apex.graphics.v2')
-      if (!migrated) window.localStorage.setItem('apex.graphics.v2', '1')
+      migrated = !!window.localStorage.getItem('apex.graphics.v3')
+      if (!migrated) window.localStorage.setItem('apex.graphics.v3', '1')
     } catch {
       stored = false
     }
-    // earlier builds dropped narrow windows to low quality; re-derive that auto-picked preset once
-    if (!stored || (!migrated && loaded.graphics.preset === 'low')) {
-      loaded.graphics = { ...GRAPHICS_PRESETS[autoPreset] }
+    // First run (or an older build that pinned a fixed preset) starts on Auto: the device's
+    // starting tier plus live resolution scaling. Explicit picks are respected afterwards.
+    if (!stored || !migrated) {
+      loaded.graphics = resolveAutoGraphics({ coarse, cores })
     }
     settingsRef.current = loaded
     setSettings(loaded)
@@ -255,7 +255,6 @@ export function RaceExperience() {
           requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
         })
         if (cancelled) return
-        console.log('[v0] creating RaceGame for', worldTrackId)
         const game = new mod.RaceGame(
           canvas,
           {
@@ -332,15 +331,16 @@ export function RaceExperience() {
           game.dispose()
           return
         }
-        console.log('[v0] RaceGame constructed')
         gameRef.current = game
+        if (process.env.NODE_ENV !== 'production') {
+          ;(window as unknown as { __apexGame?: RaceGame }).__apexGame = game
+        }
         game.applySettings(settingsRef.current)
         game.setShowcaseCar(setupRef.current.carId, setupRef.current.paintId)
         game.setAtmosphere(setupRef.current.weather, setupRef.current.timeOfDay)
         game.setMuted(mutedRef.current)
         setMenuInfo(game.getMenuInfo())
         setPhase('menu')
-        console.log('[v0] boot complete, phase menu')
         const pending = pendingStartRef.current
         if (pending) {
           pendingStartRef.current = null
@@ -392,7 +392,9 @@ export function RaceExperience() {
   /* ---------------- touch + fullscreen ---------------- */
   useEffect(() => {
     const mq = window.matchMedia('(pointer: coarse)')
-    const update = () => setIsTouch(mq.matches || (navigator.maxTouchPoints > 0 && window.innerWidth < 1100))
+    // ?touch=1 forces the on-screen controls (hybrid laptops, tablets, QA)
+    const forced = new URLSearchParams(window.location.search).get('touch') === '1'
+    const update = () => setIsTouch(forced || mq.matches || (navigator.maxTouchPoints > 0 && window.innerWidth < 1100))
     update()
     mq.addEventListener('change', update)
     window.addEventListener('resize', update)
@@ -410,7 +412,9 @@ export function RaceExperience() {
 
   /* ---------------- settings persistence & live application ---------------- */
   useEffect(() => {
-    settingsRef.current = settings
+    // settingsRef is updated together with setSettings (and by hydration), so a mismatch means
+    // this render still holds pre-hydration defaults — never persist those over saved data.
+    if (settings !== settingsRef.current) return
     saveSettings(settings)
     const game = gameRef.current
     if (game) game.applySettings(settings)
@@ -797,6 +801,11 @@ export function RaceExperience() {
       }
 
       if (inRaceNow) {
+        if (p === 'countdown' && e.code === 'Enter') {
+          e.preventDefault()
+          gameRef.current?.skipCountdown()
+          return
+        }
         if (e.code === b.pause || e.code === 'Escape') {
           if (pausedRef.current) {
             e.preventDefault()
@@ -916,7 +925,7 @@ export function RaceExperience() {
         />
       ) : null}
 
-      {showTouch ? <TouchControls gameRef={gameRef} /> : null}
+      {showTouch ? <TouchControls gameRef={gameRef} touch={settings.touch} /> : null}
 
       {showPause ? (
         <PauseMenu

@@ -221,7 +221,7 @@ export class Environment {
         transparent: true,
         depthWrite: false,
         fog: false,
-        opacity: 0.8,
+        opacity: 0.42,
       })
       const glare = new THREE.Sprite(glareMat)
       glare.scale.setScalar(560)
@@ -1173,7 +1173,7 @@ export class Environment {
     if (this.sunGlare) {
       const mat = this.sunGlare.material
       mat.color.setHex(p.sun)
-      mat.opacity = 0.8 * (overcast ? 0.22 : mist ? 0.45 : 1)
+      mat.opacity = 0.42 * (overcast ? 0.22 : mist ? 0.45 : 1)
       this.sunGlare.visible = !overcast
     }
   }

@@ -14,6 +14,8 @@ import {
   type GraphicsSettings,
   type QualityPreset,
   type ShadowQuality,
+  type TouchLayout,
+  type TouchSteerMode,
 } from '@/lib/game/settings'
 import { Segmented, SliderRow, ToggleRow } from './ui'
 
@@ -38,11 +40,13 @@ export const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
 function GraphicsPanel({ settings, onChange }: PanelProps) {
   const g = settings.graphics
   const set = (patch: Partial<GraphicsSettings>) => onChange(updateGraphics(settings, patch))
-  const presets: { id: Exclude<QualityPreset, 'custom'>; label: string }[] = [
-    { id: 'low', label: 'LOW' },
-    { id: 'medium', label: 'MEDIUM' },
-    { id: 'high', label: 'HIGH' },
-    { id: 'ultra', label: 'ULTRA' },
+  const presets: { id: Exclude<QualityPreset, 'custom'>; label: string; meta: string }[] = [
+    { id: 'auto', label: 'AUTO', meta: 'ADAPTIVE RES · AUTO FPS' },
+    ...(['low', 'medium', 'high', 'ultra'] as const).map((id) => ({
+      id,
+      label: id.toUpperCase(),
+      meta: `${Math.round(GRAPHICS_PRESETS[id].resolutionScale * 100)}% · ${GRAPHICS_PRESETS[id].fpsLimit || '∞'} FPS`,
+    })),
   ]
 
   return (
@@ -60,9 +64,7 @@ function GraphicsPanel({ settings, onChange }: PanelProps) {
               onClick={() => onChange(applyGraphicsPreset(settings, p.id))}
             >
               <span className="preset__name">{p.label}</span>
-              <span className="preset__meta tnum">
-                {Math.round(GRAPHICS_PRESETS[p.id].resolutionScale * 100)}% · {GRAPHICS_PRESETS[p.id].fpsLimit || '∞'} FPS
-              </span>
+              <span className="preset__meta tnum">{p.meta}</span>
             </button>
           ))}
           <div className={`preset preset--custom${g.preset === 'custom' ? ' is-active' : ''}`} aria-live="polite">
@@ -76,7 +78,7 @@ function GraphicsPanel({ settings, onChange }: PanelProps) {
         <h3 className="settings-group__title">Display</h3>
         <SliderRow
           label="Resolution Scale"
-          hint="Render resolution relative to the display"
+          hint="Render resolution relative to the display · Auto scales this live"
           value={g.resolutionScale}
           min={0.5}
           max={1}
@@ -370,6 +372,8 @@ function ControlsPanel({ settings, onChange }: PanelProps) {
         />
       </section>
 
+      <TouchControlsSection settings={settings} onChange={onChange} />
+
       <div className="settings-reset">
         <button type="button" className="btn btn--ghost btn--sm" onClick={resetKeys}>
           <RotateCcw aria-hidden="true" size={15} />
@@ -377,6 +381,59 @@ function ControlsPanel({ settings, onChange }: PanelProps) {
         </button>
       </div>
     </div>
+  )
+}
+
+function TouchControlsSection({ settings, onChange }: PanelProps) {
+  const t = settings.touch
+  const set = (patch: Partial<GameSettings['touch']>) => onChange({ ...settings, touch: { ...t, ...patch } })
+  return (
+    <section className="settings-group">
+      <h3 className="settings-group__title">Touch Controls</h3>
+      <div className="field-row">
+        <div className="field-row__text">
+          <span className="field-row__label">Steering Mode</span>
+          <span className="field-row__hint">Analog wheel drag, instant left/right buttons, or device tilt</span>
+        </div>
+        <Segmented
+          label="Touch steering mode"
+          small
+          value={t.steerMode}
+          onChange={(v) => set({ steerMode: v as TouchSteerMode })}
+          options={[
+            { value: 'wheel', label: 'WHEEL' },
+            { value: 'buttons', label: 'BUTTONS' },
+            { value: 'tilt', label: 'TILT' },
+          ]}
+        />
+      </div>
+      <SliderRow
+        label="Touch Steering Sensitivity"
+        hint="Drag distance (or tilt angle) needed for full lock"
+        value={t.sensitivity}
+        min={0.6}
+        max={1.6}
+        step={0.05}
+        onChange={(v) => set({ sensitivity: v })}
+        format={(v) => `${v.toFixed(2)}×`}
+      />
+      <div className="field-row">
+        <div className="field-row__text">
+          <span className="field-row__label">Control Layout</span>
+          <span className="field-row__hint">Swap steering and pedals for left-handed play</span>
+        </div>
+        <Segmented
+          label="Touch control layout"
+          small
+          value={t.layout}
+          onChange={(v) => set({ layout: v as TouchLayout })}
+          options={[
+            { value: 'standard', label: 'STEER LEFT' },
+            { value: 'mirrored', label: 'STEER RIGHT' },
+          ]}
+        />
+      </div>
+    </section>
   )
 }
 

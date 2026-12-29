@@ -49,6 +49,9 @@ export interface Telemetry {
   sessionBest: number | null
   countdown: number
   goFlash: boolean
+  sector: number
+  lastSector: number | null
+  bestSector: number | null
   cameraMode: CameraMode
   offTrack: boolean
   slip: number

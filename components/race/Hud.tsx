@@ -46,6 +46,8 @@ export function Hud({
   const bestLabelRef = useRef<HTMLSpanElement>(null)
   const lastLapRef = useRef<HTMLSpanElement>(null)
   const sessionRef = useRef<HTMLSpanElement>(null)
+  const sectorRef = useRef<HTMLSpanElement>(null)
+  const sectorSplitRef = useRef<HTMLSpanElement>(null)
   const speedRef = useRef<HTMLSpanElement>(null)
   const gearRef = useRef<HTMLSpanElement>(null)
   const gearBoxRef = useRef<HTMLDivElement>(null)
@@ -110,6 +112,8 @@ export function Hud({
       }
       if (lastLapRef.current) lastLapRef.current.textContent = t.lastLap != null ? formatTime(t.lastLap) : '–:––.–––'
       if (sessionRef.current) sessionRef.current.textContent = t.sessionBest != null ? formatTime(t.sessionBest) : '–:––.–––'
+      if (sectorRef.current) sectorRef.current.textContent = `${t.sector} / 3`
+      if (sectorSplitRef.current) sectorSplitRef.current.textContent = t.lastSector != null ? formatTime(t.lastSector) : '–:––.–––'
 
       const isRace = t.raceMode === 'race' || t.raceMode === 'career'
       if (posBoxRef.current) posBoxRef.current.style.display = isRace ? '' : 'none'
@@ -185,7 +189,7 @@ export function Hud({
         }
       }
 
-      // countdown & lights out
+      // race start countdown
       const showCount = t.phase === 'countdown' && t.countdown > 0
       const showGo = t.goFlash
       const big = bigRef.current
@@ -204,7 +208,7 @@ export function Hud({
           }
         } else if (showGo) {
           big.classList.add('is-on', 'is-go')
-          if (bigKickerRef.current) bigKickerRef.current.textContent = 'LIGHTS OUT'
+          if (bigKickerRef.current) bigKickerRef.current.textContent = 'GREEN FLAG'
           bigTextRef.current.textContent = 'GO'
           if (!lastGo) {
             lastGo = true
@@ -344,6 +348,14 @@ export function Hud({
               <b ref={sessionRef}>–:––.–––</b>
             </div>
             <div>
+              <span>SECTOR</span>
+              <b ref={sectorRef}>1 / 3</b>
+            </div>
+            <div>
+              <span>LAST SPLIT</span>
+              <b ref={sectorSplitRef}>–:––.–––</b>
+            </div>
+            <div>
               <span>SESSION</span>
               <b>{setup.mode === 'freedrive' ? 'OPEN' : `${setup.weather.toUpperCase()} · ${setup.timeOfDay.toUpperCase()}`}</b>
             </div>
@@ -434,7 +446,7 @@ export function Hud({
         <span ref={warnTextRef}>WRONG WAY</span>
       </div>
 
-      {/* countdown / lights out */}
+      {/* race start countdown */}
       <div className={`hud-big${hudMode === 'hidden' ? ' hud-big--keep' : ''}`} ref={bigRef} aria-hidden="true">
         <div className="hud-big__kicker" ref={bigKickerRef}>
           STARTING GRID
@@ -443,6 +455,20 @@ export function Hud({
           3
         </div>
       </div>
+
+      {phase === 'countdown' ? (
+        <button
+          type="button"
+          className="hud-skip"
+          onPointerDown={(e) => {
+            e.preventDefault()
+            gameRef.current?.skipCountdown()
+          }}
+          onClick={() => gameRef.current?.skipCountdown()}
+        >
+          SKIP COUNTDOWN
+        </button>
+      ) : null}
 
       {isTouch && phase !== 'finished' ? (
         <button type="button" className="hud-pause-btn" onClick={onPause} aria-label="Pause race">

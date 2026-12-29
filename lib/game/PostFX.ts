@@ -108,12 +108,12 @@ const GRADE_SHADER = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
     uTime: { value: 0 },
-    uVignette: { value: 0.82 },
-    uSaturation: { value: 1.12 },
-    uContrast: { value: 1.055 },
-    uShadowTint: { value: new THREE.Vector3(0.94, 0.985, 1.065) },
-    uHighlightTint: { value: new THREE.Vector3(1.055, 1.0, 0.935) },
-    uGrain: { value: 0.011 },
+    uVignette: { value: 0.9 },
+    uSaturation: { value: 1.06 },
+    uContrast: { value: 1.04 },
+    uShadowTint: { value: new THREE.Vector3(0.965, 0.99, 1.03) },
+    uHighlightTint: { value: new THREE.Vector3(1.03, 1.005, 0.96) },
+    uGrain: { value: 0.006 },
     uBlur: { value: 0 },
   },
   vertexShader: /* glsl */ `
@@ -142,7 +142,7 @@ const GRADE_SHADER = {
       vec2 d = vUv - 0.5;
       float r2 = dot(d, d);
       // faint lens chromatic separation toward the frame edges
-      vec2 ca = d * r2 * 0.0032;
+      vec2 ca = d * r2 * 0.0014;
       vec3 c;
       if (uBlur > 0.001 && r2 > 0.015) {
         // speed-driven radial motion blur concentrated toward the frame edges
@@ -232,7 +232,8 @@ export class PostFX {
     composer.addPass(ssao)
     this.ssaoPass = ssao
 
-    const bloom = new UnrealBloomPass(new THREE.Vector2(this.width, this.height), high ? 0.24 : 0.12, 0.62, 1.0)
+    // Subtle highlight roll-off only — no neon halo around sunlit metal or kerbs
+    const bloom = new UnrealBloomPass(new THREE.Vector2(this.width, this.height), high ? 0.1 : 0.05, 0.5, 1.06)
     bloom.enabled = high
     composer.addPass(bloom)
     this.bloomPass = bloom
@@ -277,7 +278,7 @@ export class PostFX {
   setHigh(high: boolean) {
     this.high = high
     this.ssaoPass.enabled = high && !this.softwareGL
-    this.bloomPass.strength = high ? 0.24 : 0.12
+    this.bloomPass.strength = high ? 0.1 : 0.05
   }
 
   render(dt: number, camera: THREE.PerspectiveCamera) {

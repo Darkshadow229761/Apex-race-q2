@@ -5,6 +5,16 @@ export const TRACK_NAME = 'VALE CIRCUIT'
 export const TRACK_LOCATION = 'LIGURIA · ITALIA'
 export const TOTAL_CARS = 7
 export const LAP_OPTIONS = [3, 5] as const
+/** Short race start: 3 · 2 · 1 straight into green, no intro cinematics. */
+export const COUNTDOWN_STEP = 0.85
+export const COUNTDOWN_DURATION = COUNTDOWN_STEP * 3
+export const GO_FLASH_DURATION = 0.85
+
+export function countdownNumber(t: number): number {
+  if (t < 0) return 3
+  if (t >= COUNTDOWN_DURATION) return 0
+  return 3 - Math.floor(t / COUNTDOWN_STEP)
+}
 export const CAMERA_MODES = ['CHASE', 'CLOSE', 'HOOD', 'BUMPER', 'COCKPIT', 'CINEMATIC'] as const
 export type CameraMode = (typeof CAMERA_MODES)[number]
 export const CAMERA_META: Record<CameraMode, { label: string; blurb: string }> = {

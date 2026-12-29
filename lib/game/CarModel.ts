@@ -431,14 +431,14 @@ export function createCarVisual(config: DriverConfig, anisotropy = 4): CarVisual
   const headMat = new THREE.MeshStandardMaterial({
     color: 0xfff6e6,
     emissive: 0xffedc9,
-    emissiveIntensity: 2.4,
+    emissiveIntensity: 1.35,
     roughness: 0.22,
     metalness: 0.1,
   })
   const brakeMat = new THREE.MeshStandardMaterial({
     color: 0x3a0404,
     emissive: 0xff150c,
-    emissiveIntensity: 1.35,
+    emissiveIntensity: 0.95,
     roughness: 0.28,
     metalness: 0.15,
   })
@@ -823,7 +823,7 @@ export function createCarVisual(config: DriverConfig, anisotropy = 4): CarVisual
       }
     },
     setBrake(amount: number) {
-      brakeMat.emissiveIntensity = 1.35 + amount * 5.2
+      brakeMat.emissiveIntensity = 0.95 + amount * 3.6
     },
     spinWheels(deltaDistance: number, lock: number) {
       for (const w of wheels) {

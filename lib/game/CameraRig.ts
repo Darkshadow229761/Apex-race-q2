@@ -92,7 +92,7 @@ export class CameraRig {
     this.kick.z += Math.sin(a) * s * 0.9
   }
 
-  /** Smoothly hand the camera over from the menu showcase to the countdown orbit. */
+  /** Hand the camera over from the menu showcase to the race chase view. */
   beginCountdown() {
     this.cdFromPos.copy(this.camPos)
     this.cdFromLook.copy(this.lookAt)
@@ -190,46 +190,33 @@ export class CameraRig {
     }
 
     if (state === 'countdown') {
-      const e = opts.countdownElapsed ?? 0
-      const k = smoothstep(1.5, 3.75, e)
-      const orbitAngle = Math.PI * 0.78 * (1 - k)
-      // keep the whole car in frame even when the viewport is narrow
-      const aspect = Math.max(0.3, this.camera.aspect)
-      const fitRadius = 2.75 / (Math.tan(THREE.MathUtils.degToRad(this.effectiveFov(56)) / 2) * aspect)
-      const radius = Math.max(lerp(6.4, 7.9, k), fitRadius)
-      const height = lerp(1.55, 3.05, k)
-      const ang = carYaw + Math.PI - orbitAngle
-      const p = new THREE.Vector3(carPos.x + Math.sin(ang) * radius, carPos.y + height, carPos.z + Math.cos(ang) * radius)
-      const lookTarget = new THREE.Vector3(
-        carPos.x + Math.sin(carYaw) * lerp(0.2, 4.0, k),
-        carPos.y + lerp(0.75, 1.1, k),
-        carPos.z + Math.cos(carYaw) * lerp(0.2, 4.0, k),
-      )
-      this.cdBlend = Math.min(1, this.cdBlend + dt / 0.85)
+      // No intro orbit: dissolve quickly from the menu showcase straight into the chase
+      // position the race starts in, so green flag needs no camera cut or catch-up.
+      const desired = new THREE.Vector3(carPos.x - fx * 7.7, carPos.y + 2.95, carPos.z - fz * 7.7)
+      const lookTarget = new THREE.Vector3(carPos.x + fx * 3.4, carPos.y + 0.95, carPos.z + fz * 3.4)
+      this.cdBlend = Math.min(1, this.cdBlend + dt / 0.45)
       const cb = smoothstep(0, 1, this.cdBlend)
-      if (cb < 1) {
-        p.lerpVectors(this.cdFromPos, p, cb)
-        lookTarget.lerpVectors(this.cdFromLook, lookTarget, cb)
-      }
-      const r = 1 - Math.exp(-dt * 6)
-      this.camPos.lerp(p, r)
-      this.lookAt.lerp(lookTarget, 1 - Math.exp(-dt * 6))
+      this.camPos.lerpVectors(this.cdFromPos, desired, cb)
+      this.lookAt.lerpVectors(this.cdFromLook, lookTarget, cb)
       this.smoothYaw = carYaw
-      this.fov = lerp(this.fov, lerp(46, 56, k), 1 - Math.exp(-dt * 4))
+      this.fov = lerp(this.fov, 56, 1 - Math.exp(-dt * 9))
       this.camera.position.copy(this.camPos)
       this.camera.up.set(0, 1, 0)
       this.camera.lookAt(this.lookAt)
       this.applyFov(dt)
       this.modeBlend = 1
       this.lastState = state
+      void opts.countdownElapsed
       return
     }
 
     // racing — chase, close, hood, bumper
-    this.modeBlend = Math.min(1, this.modeBlend + dt * 3.2)
+    this.modeBlend = Math.min(1, this.modeBlend + dt * 6)
     const slipAngle = Math.atan2(player.vLat, Math.abs(player.vLong) + 4)
-    const targetCamYaw = carYaw + slipAngle * 0.35
-    const yawRate = state === 'racing' ? lerp(7.2, 5.0, speedNorm) : 4.0
+    // Camera yaw tracks the chassis tightly: enough damping to stay calm, fast enough
+    // that steering input reads as instant on screen.
+    const targetCamYaw = carYaw + slipAngle * 0.14
+    const yawRate = state === 'racing' ? lerp(15, 11, speedNorm) : 6
     this.smoothYaw = lerpAngle(this.smoothYaw, targetCamYaw, 1 - Math.exp(-dt * yawRate))
     const sfx = Math.sin(this.smoothYaw)
     const sfz = Math.cos(this.smoothYaw)
@@ -237,7 +224,7 @@ export class CameraRig {
     const srz = -Math.sin(this.smoothYaw)
 
     // shake amount from surface, kerbs and speed
-    const rumble = (player.offTrack ? 1 : 0) * (0.028 + speedNorm * 0.07) + player.bump * 0.035 + speedNorm * speedNorm * 0.006
+    const rumble = (player.offTrack ? 1 : 0) * (0.022 + speedNorm * 0.06) + player.bump * 0.024 + speedNorm * speedNorm * 0.0028
     this.shake.set(
       Math.sin(t * 41.7) * rumble + Math.sin(t * 73.1) * rumble * 0.4,
       Math.sin(t * 57.3 + 1.3) * rumble * 0.85,
@@ -259,8 +246,9 @@ export class CameraRig {
         carPos.y + height,
         carPos.z - sfz * dist + srz * lateralLean,
       )
-      // harder to pull away while accelerating, tighter once settled
-      const followRate = (cinematic ? 2.4 : lerp(4.6, 7.6, speedNorm)) - Math.max(0, accelKick) * 1.3
+      // tight follow so the car never lags behind the steering input; accel adds a small
+      // pull-away while the position spring itself stays crisp
+      const followRate = (cinematic ? 2.4 : lerp(11, 14, speedNorm)) - Math.max(0, accelKick) * 1.2
       const r = 1 - Math.exp(-dt * Math.max(0.8, followRate))
       this.camPos.lerp(desired, r)
       this.camPos.x += this.shake.x + this.kick.x
@@ -273,15 +261,15 @@ export class CameraRig {
         carPos.y + (cinematic ? 0.8 : 0.95) + speedNorm * 0.1,
         carPos.z + fz * lookAhead + player.vz * 0.07,
       )
-      this.lookAt.lerp(lookTarget, 1 - Math.exp(-dt * (cinematic ? 3.2 : 5.6 + speedNorm * 3)))
+      this.lookAt.lerp(lookTarget, 1 - Math.exp(-dt * (cinematic ? 3.2 : 11 + speedNorm * 4)))
 
       // blend from another camera mode smoothly for the first fraction of a second
       const renderPos = this.modeBlend < 1 ? this.modeFrom.clone().lerp(this.camPos, smoothstep(0, 1, this.modeBlend)) : this.camPos
       this.camera.position.copy(renderPos)
       this.camera.up.set(0, 1, 0)
       this.camera.lookAt(this.lookAt)
-      const targetFov = (cinematic ? 42 : close ? 50 : 55) + speedNorm * (cinematic ? 9 : close ? 11 : 15) + Math.max(0, accelKick) * 2.4 + Math.min(0, accelKick) * -1.2
-      this.fov = lerp(this.fov, clamp(targetFov, 40, 78), 1 - Math.exp(-dt * 3.2))
+      const targetFov = (cinematic ? 42 : close ? 50 : 55) + speedNorm * (cinematic ? 9 : close ? 11 : 16) + Math.max(0, accelKick) * 2.4 + Math.min(0, accelKick) * -1.2
+      this.fov = lerp(this.fov, clamp(targetFov, 40, 78), 1 - Math.exp(-dt * 5.5))
       // subtle roll into the corner
       const roll = -player.steer * speedNorm * (close ? 0.04 : 0.032) - clamp(player.vLat / 22, -1, 1) * 0.02
       this.camera.rotateZ(roll)
