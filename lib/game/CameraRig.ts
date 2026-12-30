@@ -33,6 +33,9 @@ export class CameraRig {
   private cdFromPos = new THREE.Vector3()
   private cdFromLook = new THREE.Vector3()
   private cdBlend = 1
+  private introOn = false
+  private introBlend = 1
+  private introClock = 0
   private tempQ = new THREE.Quaternion()
   private tempE = new THREE.Euler()
 
@@ -48,6 +51,16 @@ export class CameraRig {
       this.photoYaw = 0.65
       this.photoPitch = 0.2
       this.photoDist = 7.4
+    }
+  }
+
+  /** Turns the slow opening-shot sweep around the showcase car on or off. */
+  setIntroShot(on: boolean) {
+    if (on === this.introOn) return
+    this.introOn = on
+    if (on) {
+      this.introClock = 0
+      this.introBlend = 0
     }
   }
 
@@ -167,10 +180,6 @@ export class CameraRig {
       const tx = carPos.x + Math.sin(carYaw + angle) * radius
       const tz = carPos.z + Math.cos(carYaw + angle) * radius
       const ty = carPos.y + height
-      const rate = 1 - Math.exp(-dt * 2.4)
-      this.camPos.x = lerp(this.camPos.x, tx, rate)
-      this.camPos.y = lerp(this.camPos.y, ty, rate)
-      this.camPos.z = lerp(this.camPos.z, tz, rate)
       // wide screens: look to the car's left so it renders right of centre for the menu column.
       // portrait screens: centre the car and look below it so it sits above the menu panels.
       const lookLeft = state === 'menu' ? 1.75 * (1 - portrait) : 0.0
@@ -180,8 +189,44 @@ export class CameraRig {
         carPos.y + 0.62 - lift,
         carPos.z - rz * lookLeft + fz * 0.2,
       )
+      let px = tx
+      let py = ty
+      let pz = tz
+      let fovGoal = fovTarget
+
+      // Opening shot: a low, long-lens sweep around the front quarter of the car. Once the
+      // intro ends, introBlend eases the rig back onto the regular showcase orbit.
+      if (state === 'menu') {
+        if (this.introOn) this.introClock += dt
+        else if (this.introBlend < 1) this.introBlend = Math.min(1, this.introBlend + dt / 1.6)
+        if (this.introOn || this.introBlend < 1) {
+          const p = clamp(this.introClock / 11, 0, 1)
+          const e = 1 - Math.pow(1 - p, 1.7)
+          const iAngle = lerp(0.08, 1.4, e)
+          const iRadius = lerp(4.05, 6.05, e)
+          const iHeight = lerp(0.46, 1.1, e)
+          const ix = carPos.x + Math.sin(carYaw + iAngle) * iRadius
+          const iz = carPos.z + Math.cos(carYaw + iAngle) * iRadius
+          const iy = carPos.y + iHeight
+          const k = smoothstep(0, 1, this.introBlend)
+          px = lerp(ix, tx, k)
+          py = lerp(iy, ty, k)
+          pz = lerp(iz, tz, k)
+          target.set(
+            lerp(carPos.x + fx * 0.1, target.x, k),
+            lerp(carPos.y + 0.56, target.y, k),
+            lerp(carPos.z + fz * 0.1, target.z, k),
+          )
+          fovGoal = lerp(32, fovTarget, k)
+        }
+      }
+
+      const rate = 1 - Math.exp(-dt * (this.introOn ? 5 : 2.4))
+      this.camPos.x = lerp(this.camPos.x, px, rate)
+      this.camPos.y = lerp(this.camPos.y, py, rate)
+      this.camPos.z = lerp(this.camPos.z, pz, rate)
       this.lookAt.lerp(target, rate)
-      this.fov = lerp(this.fov, fovTarget, 1 - Math.exp(-dt * 2))
+      this.fov = lerp(this.fov, fovGoal, 1 - Math.exp(-dt * (this.introOn ? 4 : 2)))
       this.camera.position.copy(this.camPos)
       this.camera.up.set(0, 1, 0)
       this.camera.lookAt(this.lookAt)
@@ -194,23 +239,41 @@ export class CameraRig {
     }
 
     if (state === 'countdown') {
-      // No intro orbit: dissolve quickly from the menu showcase straight into the chase
-      // position the race starts in, so green flag needs no camera cut or catch-up.
-      const desired = new THREE.Vector3(carPos.x - fx * 7.7, carPos.y + 2.95, carPos.z - fz * 7.7)
-      const lookTarget = new THREE.Vector3(carPos.x + fx * 3.4, carPos.y + 0.95, carPos.z + fz * 3.4)
-      this.cdBlend = Math.min(1, this.cdBlend + dt / 0.45)
-      const cb = smoothstep(0, 1, this.cdBlend)
-      this.camPos.lerpVectors(this.cdFromPos, desired, cb)
-      this.lookAt.lerpVectors(this.cdFromLook, lookTarget, cb)
+      const ct = opts.countdownElapsed ?? 0
+      // Pre-race sequence: glide from the showcase orbit onto a low front-quarter hero shot,
+      // hold it while the starting lights build, then sweep behind the car into the chase
+      // position so the green flag needs no camera cut.
+      const a = smoothstep(0, 0.5, ct)
+      const b = smoothstep(1.42, 2.3, ct)
+      const chasePos = new THREE.Vector3(carPos.x - fx * 7.7, carPos.y + 2.95, carPos.z - fz * 7.7)
+      const chaseLook = new THREE.Vector3(carPos.x + fx * 3.4, carPos.y + 0.95, carPos.z + fz * 3.4)
+      const hAng = -0.92 + ct * 0.13
+      const hRad = 5.35 - ct * 0.2
+      const heroX = carPos.x + Math.sin(carYaw + hAng) * hRad
+      const heroZ = carPos.z + Math.cos(carYaw + hAng) * hRad
+      const heroY = carPos.y + 0.68 + ct * 0.08
+      const heroLookX = carPos.x + fx * 0.2
+      const heroLookY = carPos.y + 0.56
+      const heroLookZ = carPos.z + fz * 0.2
+      this.camPos.set(
+        lerp(lerp(this.cdFromPos.x, heroX, a), chasePos.x, b),
+        lerp(lerp(this.cdFromPos.y, heroY, a), chasePos.y, b),
+        lerp(lerp(this.cdFromPos.z, heroZ, a), chasePos.z, b),
+      )
+      this.lookAt.set(
+        lerp(lerp(this.cdFromLook.x, heroLookX, a), chaseLook.x, b),
+        lerp(lerp(this.cdFromLook.y, heroLookY, a), chaseLook.y, b),
+        lerp(lerp(this.cdFromLook.z, heroLookZ, a), chaseLook.z, b),
+      )
       this.smoothYaw = carYaw
-      this.fov = lerp(this.fov, 56, 1 - Math.exp(-dt * 9))
+      this.fov = lerp(lerp(34, 43, a), 56, b)
       this.camera.position.copy(this.camPos)
       this.camera.up.set(0, 1, 0)
       this.camera.lookAt(this.lookAt)
       this.applyFov(dt)
       this.modeBlend = 1
       this.lastState = state
-      void opts.countdownElapsed
+      this.cdBlend = 1
       return
     }
 

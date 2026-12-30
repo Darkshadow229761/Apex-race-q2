@@ -332,6 +332,8 @@ export interface CarVisual {
   numberMat: THREE.MeshStandardMaterial
   setSteer: (steerRad: number) => void
   setBrake: (amount: number) => void
+  /** LED headlight emissive intensity — 0 is off, 1.35 is the resting race value. */
+  setHeadlights: (intensity: number) => void
   spinWheels: (deltaDistance: number, lock: number) => void
 }
 
@@ -846,6 +848,9 @@ export function createCarVisual(config: DriverConfig, anisotropy = 4): CarVisual
     },
     setBrake(amount: number) {
       brakeMat.emissiveIntensity = 0.95 + amount * 3.6
+    },
+    setHeadlights(intensity: number) {
+      headMat.emissiveIntensity = intensity
     },
     spinWheels(deltaDistance: number, lock: number) {
       for (const w of wheels) {

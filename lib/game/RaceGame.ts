@@ -156,6 +156,8 @@ export class RaceGame {
   private qualityHigh: boolean
   private softwareGL: boolean
   private backgroundPaused = false
+  private introShot = false
+  private damage = 0
   private pixelRatio = 1
   private resizeW = 1
   private resizeH = 1
@@ -303,6 +305,7 @@ export class RaceGame {
       brake: 0,
       nitro: 1,
       nitroActive: false,
+      damage: 0,
       steerInput: 0,
       handbrake: 0,
       lap: 1,
@@ -394,6 +397,59 @@ export class RaceGame {
 
   enableAudio() {
     this.audio.unlock()
+  }
+
+  /** Subtle metallic tick for menu and button presses. */
+  uiClick() {
+    this.audio.uiClick()
+  }
+
+  /**
+   * Plays the starter-motor + throttle-blip for the opening sequence. Returns false while the
+   * audio graph is still locked by the browser's autoplay policy, so the caller can retry on
+   * the first user gesture.
+   */
+  ignition(): boolean {
+    this.audio.unlock()
+    if (!this.audio.running) return false
+    this.audio.ignition()
+    return true
+  }
+
+  /** Drives the cinematic intro camera around the showcase car while the title sequence plays. */
+  setIntroShot(on: boolean) {
+    this.introShot = on
+    this.rig.setIntroShot(on)
+  }
+
+  /** Ramps the showcase car's LED headlights, 0 = off, 1 = full brightness. */
+  setHeadlightLevel(level: number) {
+    const l = clamp(level, 0, 1)
+    this.player.visual.setHeadlights(l * 1.9)
+  }
+
+  /**
+   * Compiles shaders and draws the first full frame in async slices so the loading screen can
+   * report genuine progress instead of a timer. Resolves when the first frame is on screen.
+   */
+  async warmUp(onProgress?: (fraction: number) => void) {
+    const report = (f: number) => onProgress?.(clamp(f, 0, 1))
+    const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+    report(0.08)
+    await nextFrame()
+    try {
+      await this.renderer.compileAsync(this.scene, this.rig.camera)
+    } catch {
+      this.renderer.compile(this.scene, this.rig.camera)
+    }
+    report(0.55)
+    await nextFrame()
+    this.postfx.render(0.016, this.rig.camera)
+    report(0.82)
+    await nextFrame()
+    this.update(0.016)
+    this.postfx.render(0.016, this.rig.camera)
+    report(1)
   }
 
   /* ---------------- car & showcase ---------------- */
@@ -579,6 +635,8 @@ export class RaceGame {
     this.sessionBestVehicle = null
     this.lastCountNumber = 0
     this.collisionCooldown = 0
+    this.damage = 0
+    this.player.visual.setHeadlights(1.35)
     this.lastGear.clear()
     this.lastWallFx.clear()
     this.input.clear()
@@ -1484,6 +1542,7 @@ export class RaceGame {
         this.collisionCooldown = 0.22
         this.audio.collision(approach)
         this.rig.impact(approach * 0.55)
+        this.damage = clamp(this.damage + approach * 0.018, 0, 1)
       }
     }
   }
@@ -1542,6 +1601,7 @@ export class RaceGame {
     if (v.isPlayer) {
       this.audio.collision(res.wallImpact)
       this.rig.impact(res.wallImpact * 0.5)
+      this.damage = clamp(this.damage + res.wallImpact * 0.011, 0, 1)
       this.collisionCooldown = 0.2
     } else if (v.pos.distanceTo(this.player.pos) < 22 && res.wallImpact > 6) {
       this.audio.collision(res.wallImpact * 0.35)
@@ -1865,6 +1925,7 @@ export class RaceGame {
     t.brake = p.input.brake
     t.nitro = p.nitro
     t.nitroActive = p.nitroActive
+    t.damage = this.damage
     t.steerInput = p.input.steer
     t.handbrake = p.handbrakeAmt
     t.lap = laps > 0 ? Math.min(laps, p.lap + 1) : p.lap + 1

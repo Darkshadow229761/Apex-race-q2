@@ -99,6 +99,11 @@ export class RaceAudio {
     return this.ctx !== null
   }
 
+  /** True once the audio graph exists and the browser has actually let it start. */
+  get running() {
+    return this.ctx !== null && this.ctx.state === 'running'
+  }
+
   /** Create/resume the audio graph. Must be called from a user gesture at least once. */
   unlock() {
     if (!this.ctx) this.build()
@@ -781,6 +786,101 @@ export class RaceAudio {
     notes.forEach((f, i) => {
       window.setTimeout(() => this.beep(f, 0.26, gain, 'triangle'), i * spacing * 1000)
     })
+  }
+
+  /** Short metallic tick for menu and button interactions. */
+  uiClick() {
+    const ctx = this.ctx
+    if (!ctx) return
+    const now = ctx.currentTime
+    const osc = ctx.createOscillator()
+    osc.type = 'triangle'
+    osc.frequency.setValueAtTime(1280, now)
+    osc.frequency.exponentialRampToValueAtTime(720, now + 0.045)
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.0001, now)
+    g.gain.exponentialRampToValueAtTime(0.05 * this.volumes.fx, now + 0.004)
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.075)
+    osc.connect(g)
+    g.connect(this.fxBus)
+    osc.start(now)
+    osc.stop(now + 0.1)
+  }
+
+  /** Starter-motor whirr rolling into a throttle blip for the opening title sequence. */
+  ignition() {
+    const ctx = this.ctx
+    if (!ctx || ctx.state !== 'running') return
+    const now = ctx.currentTime
+    const t0 = now + 0.15
+    const tFire = t0 + 0.78
+
+    // starter motor: rising saw whirr with a fluttering gain
+    const starter = ctx.createOscillator()
+    starter.type = 'sawtooth'
+    starter.frequency.setValueAtTime(86, t0)
+    starter.frequency.exponentialRampToValueAtTime(172, tFire)
+    const starterLp = ctx.createBiquadFilter()
+    starterLp.type = 'lowpass'
+    starterLp.frequency.setValueAtTime(340, t0)
+    starterLp.frequency.exponentialRampToValueAtTime(900, tFire)
+    const flutter = ctx.createOscillator()
+    flutter.type = 'sine'
+    flutter.frequency.value = 23
+    const flutterGain = ctx.createGain()
+    flutterGain.gain.value = 0.03
+    flutter.connect(flutterGain)
+    flutterGain.connect(starterLp.frequency)
+    const starterGain = ctx.createGain()
+    starterGain.gain.setValueAtTime(0.0001, t0)
+    starterGain.gain.exponentialRampToValueAtTime(0.075 * this.volumes.engine, t0 + 0.1)
+    starterGain.gain.setValueAtTime(0.075 * this.volumes.engine, tFire - 0.05)
+    starterGain.gain.exponentialRampToValueAtTime(0.0001, tFire + 0.04)
+    starter.connect(starterLp)
+    starterLp.connect(starterGain)
+    starterGain.connect(this.fxBus)
+    starter.start(t0)
+    starter.stop(tFire + 0.08)
+    flutter.start(t0)
+    flutter.stop(tFire + 0.08)
+
+    // engine catches: low V8 flare through a tanh shaper
+    const shaper = ctx.createWaveShaper()
+    const curve = new Float32Array(512)
+    for (let i = 0; i < 512; i++) {
+      const x = (i / 511) * 2 - 1
+      curve[i] = Math.tanh(x * 3.1)
+    }
+    shaper.curve = curve
+    const lp = ctx.createBiquadFilter()
+    lp.type = 'lowpass'
+    lp.frequency.setValueAtTime(420, tFire)
+    lp.frequency.exponentialRampToValueAtTime(1350, tFire + 0.42)
+    lp.frequency.exponentialRampToValueAtTime(520, tFire + 1.5)
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.0001, tFire)
+    g.gain.exponentialRampToValueAtTime(0.16 * this.volumes.engine, tFire + 0.12)
+    g.gain.exponentialRampToValueAtTime(0.07 * this.volumes.engine, tFire + 0.9)
+    g.gain.exponentialRampToValueAtTime(0.0001, tFire + 1.65)
+    shaper.connect(lp)
+    lp.connect(g)
+    g.connect(this.fxBus)
+    for (const [mult, detune] of [
+      [1, 0],
+      [2.01, 7],
+      [0.5, -3],
+    ] as const) {
+      const osc = ctx.createOscillator()
+      osc.type = 'sawtooth'
+      osc.detune.value = detune
+      osc.frequency.setValueAtTime(48 * mult, tFire)
+      osc.frequency.exponentialRampToValueAtTime(96 * mult, tFire + 0.34)
+      osc.frequency.exponentialRampToValueAtTime(224 * mult, tFire + 0.78)
+      osc.frequency.exponentialRampToValueAtTime(78 * mult, tFire + 1.62)
+      osc.connect(shaper)
+      osc.start(tFire)
+      osc.stop(tFire + 1.7)
+    }
   }
 
   whoosh() {

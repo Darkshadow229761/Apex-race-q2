@@ -1,14 +1,28 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { ChevronRight, Maximize, Minimize, Volume2, VolumeX } from 'lucide-react'
+import {
+  Car,
+  ChevronRight,
+  Info,
+  Map as MapIcon,
+  Maximize,
+  Minimize,
+  Play,
+  Settings,
+  Trophy,
+  Volume2,
+  VolumeX,
+  Zap,
+  type LucideIcon,
+} from 'lucide-react'
 import { formatTime } from '@/lib/game/config'
 import { getCar, getCarStats, getPaint, getTrack, getTrackGeometry } from '@/lib/game/catalog'
 import type { MenuInfo, RaceMode, RaceSetup } from '@/lib/game/types'
 import { Brand } from './Brand'
 import { TrackMap } from './ui'
 
-export type MainDestination = 'prep' | 'career' | 'garage' | 'tracks' | 'settings' | 'controls' | 'credits'
+export type MainDestination = 'prep' | 'quick' | 'career' | 'garage' | 'tracks' | 'settings' | 'controls' | 'credits'
 
 interface MainMenuProps {
   info: MenuInfo | null
@@ -28,18 +42,16 @@ interface MenuEntry {
   desc: string
   dest: MainDestination
   mode?: RaceMode
+  icon: LucideIcon
 }
 
 const ENTRIES: MenuEntry[] = [
-  { id: 'quick', label: 'QUICK RACE', desc: 'Configure and launch a full grid race', dest: 'prep', mode: 'race' },
-  { id: 'career', label: 'CAREER', desc: 'Four-round championship season with points', dest: 'career' },
-  { id: 'timetrial', label: 'TIME TRIAL', desc: 'Solo session against the clock', dest: 'prep', mode: 'timetrial' },
-  { id: 'freedrive', label: 'FREE DRIVE', desc: 'Open track, no rivals, no pressure', dest: 'prep', mode: 'freedrive' },
-  { id: 'garage', label: 'GARAGE', desc: 'Inspect, compare and configure vehicles', dest: 'garage' },
-  { id: 'tracks', label: 'TRACK SELECTION', desc: 'Choose circuit, weather, time and grid', dest: 'tracks' },
-  { id: 'settings', label: 'SETTINGS', desc: 'Graphics, driving assists and audio mix', dest: 'settings' },
-  { id: 'controls', label: 'CONTROLS', desc: 'Remap keyboard keys and configure gamepad', dest: 'controls' },
-  { id: 'credits', label: 'CREDITS', desc: 'Production and third-party attributions', dest: 'credits' },
+  { id: 'career', label: 'CAREER', desc: 'Four-round championship season with points', dest: 'career', icon: Trophy },
+  { id: 'quick', label: 'QUICK RACE', desc: 'Straight to the grid with your current car and circuit', dest: 'quick', icon: Zap },
+  { id: 'garage', label: 'GARAGE', desc: 'Inspect, compare and configure vehicles', dest: 'garage', icon: Car },
+  { id: 'tracks', label: 'TRACK SELECTION', desc: 'Choose circuit, weather, time and grid slot', dest: 'tracks', icon: MapIcon },
+  { id: 'settings', label: 'SETTINGS', desc: 'Graphics, driving assists, audio mix and controls', dest: 'settings', icon: Settings },
+  { id: 'credits', label: 'CREDITS', desc: 'Production and third-party attributions', dest: 'credits', icon: Info },
 ]
 
 export function MainMenu({
@@ -60,6 +72,7 @@ export function MainMenu({
   const track = getTrack(setup.trackId)
   const geometry = useMemo(() => getTrackGeometry(track), [track])
   const mapPoints = info?.mapPoints ?? geometry.mapPoints
+  const focused = ENTRIES[focusIdx] ?? ENTRIES[0]
 
   return (
     <section className="menu-screen" aria-label="APEX Racing main menu">
@@ -96,7 +109,7 @@ export function MainMenu({
 
       <div className="menu-main">
         <div className="menu-hero">
-          <p className="kicker">THE HOME OF VIRTUAL GT RACING</p>
+          <p className="kicker">GT SERIES · SEASON 01</p>
           <h1 className="menu-title" aria-label="APEX Racing">
             <span>APEX</span>
             <em>//</em>
@@ -104,33 +117,48 @@ export function MainMenu({
           </h1>
         </div>
 
-        <nav className="menu-nav" aria-label="Main menu">
-          {ENTRIES.map((entry, i) => (
-            <button
-              key={entry.id}
-              type="button"
-              className={`menu-item${focusIdx === i ? ' is-focus' : ''}`}
-              onMouseEnter={() => setFocusIdx(i)}
-              onFocus={() => setFocusIdx(i)}
-              onClick={() => onSelect(entry.dest, entry.mode)}
-            >
-              <span className="menu-item__bar" aria-hidden="true" />
-              <span className="menu-item__label">{entry.label}</span>
-              <ChevronRight className="menu-item__chev" aria-hidden="true" size={20} strokeWidth={1.8} />
-            </button>
-          ))}
-        </nav>
+        <div className="menu-actions">
+          <button type="button" className="menu-play" onClick={() => onSelect('prep', 'race')}>
+            <span className="menu-play__icon" aria-hidden="true">
+              <Play size={20} strokeWidth={0} fill="currentColor" />
+            </span>
+            <span className="menu-play__text">
+              <b>PLAY</b>
+              <i>
+                {car.name} · {track.name}
+              </i>
+            </span>
+            <ChevronRight className="menu-play__chev" aria-hidden="true" size={22} />
+          </button>
+
+          <nav className="menu-nav" aria-label="Main menu">
+            {ENTRIES.map((entry, i) => (
+              <button
+                key={entry.id}
+                type="button"
+                className={`menu-item${focusIdx === i ? ' is-focus' : ''}`}
+                onMouseEnter={() => setFocusIdx(i)}
+                onFocus={() => setFocusIdx(i)}
+                onClick={() => onSelect(entry.dest, entry.mode)}
+              >
+                <entry.icon className="menu-item__icon" aria-hidden="true" size={17} strokeWidth={1.9} />
+                <span className="menu-item__label">{entry.label}</span>
+                <ChevronRight className="menu-item__chev" aria-hidden="true" size={18} strokeWidth={1.8} />
+              </button>
+            ))}
+          </nav>
+        </div>
 
         <p className="menu-desc" aria-live="polite">
-          {ENTRIES[focusIdx]?.desc}
+          {focused.desc}
         </p>
       </div>
 
       <aside className="menu-side">
-        <div className="menu-car">
-          <div className="menu-car__head">
+        <div className="menu-card menu-card--car">
+          <div className="menu-card__head">
             <span className="kicker">SELECTED VEHICLE</span>
-            <span className="menu-car__class">{car.carClass}</span>
+            <span className="menu-card__class">{car.carClass}</span>
           </div>
           <div className="menu-car__name">
             <strong>{car.manufacturer}</strong>
@@ -157,7 +185,7 @@ export function MainMenu({
           </div>
         </div>
 
-        <div className="menu-track">
+        <div className="menu-card menu-card--track">
           <TrackMap points={mapPoints} className="menu-track__map" />
           <div className="menu-track__meta">
             <span className="kicker">CURRENT CIRCUIT</span>
@@ -180,7 +208,7 @@ export function MainMenu({
 
       <footer className="menu-foot">
         <span className="menu-foot__credit">
-          Created and Developed by <b>Aayushmaan Shah</b>
+          APEX — Created by <b>Aayushmaan Shah</b>
         </span>
         <span className="menu-foot__hint">
           {isTouch ? 'Touch controls appear on the grid · Esc pauses' : 'Navigate with the mouse or keyboard · Esc backs out'}

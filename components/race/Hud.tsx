@@ -67,6 +67,11 @@ export function Hud({
   const bigRef = useRef<HTMLDivElement>(null)
   const bigKickerRef = useRef<HTMLDivElement>(null)
   const bigTextRef = useRef<HTMLDivElement>(null)
+  const lampRefs = useRef<(HTMLSpanElement | null)[]>([])
+  const countStartRef = useRef<number | null>(null)
+  const damageBoxRef = useRef<HTMLDivElement>(null)
+  const damageFillRef = useRef<HTMLDivElement>(null)
+  const damageTextRef = useRef<HTMLSpanElement>(null)
   const rpmRefs = useRef<(HTMLSpanElement | null)[]>([])
   const mapRefs = useRef<(SVGCircleElement | null)[]>([])
   const playerHaloRef = useRef<SVGCircleElement>(null)
@@ -142,6 +147,17 @@ export function Hud({
         gearBoxRef.current.style.setProperty('--rpm', String(clamp(norm, 0, 1)))
       }
 
+      const integrity = clamp(1 - t.damage, 0, 1)
+      if (damageFillRef.current) damageFillRef.current.style.transform = `scaleX(${integrity})`
+      if (damageTextRef.current) {
+        const label = `${Math.round(integrity * 100)}%`
+        if (damageTextRef.current.textContent !== label) damageTextRef.current.textContent = label
+      }
+      if (damageBoxRef.current) {
+        damageBoxRef.current.classList.toggle('is-warn', t.damage > 0.25 && t.damage <= 0.55)
+        damageBoxRef.current.classList.toggle('is-critical', t.damage > 0.55)
+      }
+
       if (nitroFillRef.current) nitroFillRef.current.style.transform = `scaleX(${clamp(t.nitro, 0, 1)})`
       if (nitroBarRef.current) {
         nitroBarRef.current.classList.toggle('is-active', t.nitroActive)
@@ -199,30 +215,38 @@ export function Hud({
         }
       }
 
-      // race start countdown
-      const showCount = t.phase === 'countdown' && t.countdown > 0
-      const showGo = t.goFlash
+      // race start: five-lamp gantry builds one lamp at a time, then all cut to green
       const big = bigRef.current
       if (big && bigTextRef.current) {
-        if (showCount) {
-          big.classList.add('is-on')
+        if (t.phase === 'countdown') {
+          if (countStartRef.current == null) countStartRef.current = performance.now()
+          const elapsed = (performance.now() - countStartRef.current) / 1000
+          const lit = clamp(Math.floor(elapsed / 0.42) + 1, 0, 5)
+          for (let i = 0; i < 5; i++) {
+            const lamp = lampRefs.current[i]
+            if (!lamp) continue
+            const on = i < lit
+            if (lamp.classList.contains('is-on') !== on) lamp.classList.toggle('is-on', on)
+          }
+          if (!big.classList.contains('is-on')) big.classList.add('is-on')
           big.classList.remove('is-go')
           if (bigKickerRef.current) {
             const grid = isRace ? `STARTING GRID · P${t.position} / ${t.totalCars}` : t.raceMode === 'timetrial' ? 'TIME TRIAL · OUT LAP' : 'FREE DRIVE · OPEN TRACK'
-            bigKickerRef.current.textContent = grid
+            if (bigKickerRef.current.textContent !== grid) bigKickerRef.current.textContent = grid
           }
-          bigTextRef.current.textContent = String(t.countdown)
-          if (lastCount !== t.countdown) {
-            lastCount = t.countdown
-            pop(bigTextRef.current)
+          if (bigTextRef.current.textContent !== '') bigTextRef.current.textContent = ''
+          lastGo = false
+          lastCount = t.countdown
+        } else if (t.goFlash) {
+          for (let i = 0; i < 5; i++) {
+            const lamp = lampRefs.current[i]
+            if (lamp?.classList.contains('is-on')) lamp.classList.remove('is-on')
           }
-        } else if (showGo) {
           big.classList.add('is-on', 'is-go')
-          if (bigKickerRef.current) bigKickerRef.current.textContent = 'GREEN FLAG'
-          bigTextRef.current.textContent = 'GO'
+          if (bigKickerRef.current && bigKickerRef.current.textContent !== 'GREEN FLAG') bigKickerRef.current.textContent = 'GREEN FLAG'
+          if (bigTextRef.current.textContent !== 'GO') bigTextRef.current.textContent = 'GO'
           if (!lastGo) {
             lastGo = true
-            lastCount = -1
             pop(bigTextRef.current)
             goTimerRef.current = performance.now()
           }
@@ -232,6 +256,7 @@ export function Hud({
           lastCount = -1
         }
       }
+      countStartRef.current = t.phase === 'countdown' ? countStartRef.current : null
       lastLapShown = t.lastLap != null ? formatTime(t.lastLap) : ''
       void lastLapShown
     }
@@ -287,8 +312,8 @@ export function Hud({
         </div>
       </div>
 
-      {/* top-right telemetry-only block */}
-      {hudMode === 'telemetry' ? (
+      {/* top-right: circuit map in minimal + telemetry, full timing stack in telemetry */}
+      {hudMode !== 'hidden' ? (
         <div className="hud-side">
           <div className="hud-mapbox">
             <svg viewBox="-3 -3 106 106" aria-hidden="true">
@@ -337,6 +362,8 @@ export function Hud({
             </div>
           </div>
 
+          {hudMode === 'telemetry' ? (
+            <>
           <div className="hud-gaps tnum" ref={gapBoxRef}>
             <div>
               <span>AHEAD</span>
@@ -370,11 +397,22 @@ export function Hud({
               <b>{setup.mode === 'freedrive' ? 'OPEN' : `${setup.weather.toUpperCase()} · ${setup.timeOfDay.toUpperCase()}`}</b>
             </div>
           </div>
+            </>
+          ) : null}
         </div>
       ) : null}
 
       {/* bottom-right instrument cluster */}
       <div className="hud-cluster" aria-hidden="true">
+        <div className="hud-damage" ref={damageBoxRef}>
+          <span className="hud-damage__label">INTEGRITY</span>
+          <span className="hud-damage__pct tnum" ref={damageTextRef}>
+            100%
+          </span>
+          <div className="hud-damage__track">
+            <div className="hud-damage__fill" ref={damageFillRef} />
+          </div>
+        </div>
         <div className="hud-nitro" ref={nitroBarRef}>
           <span className="hud-nitro__label">NITRO</span>
           <div className="hud-nitro__track">
@@ -462,14 +500,25 @@ export function Hud({
         <span ref={warnTextRef}>WRONG WAY</span>
       </div>
 
-      {/* race start countdown */}
+      {/* race start: starting-light gantry → GO */}
       <div className={`hud-big${hudMode === 'hidden' ? ' hud-big--keep' : ''}`} ref={bigRef} aria-hidden="true">
         <div className="hud-big__kicker" ref={bigKickerRef}>
           STARTING GRID
         </div>
-        <div className="hud-big__text" ref={bigTextRef}>
-          3
+        <div className="hud-lights">
+          {Array.from({ length: 5 }).map((_, i) => (
+            <span
+              key={i}
+              className="hud-lights__lamp"
+              ref={(el) => {
+                lampRefs.current[i] = el
+              }}
+            >
+              <i />
+            </span>
+          ))}
         </div>
+        <div className="hud-big__text" ref={bigTextRef} />
       </div>
 
       {phase === 'countdown' ? (

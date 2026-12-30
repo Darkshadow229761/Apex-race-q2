@@ -41,6 +41,8 @@ export interface Telemetry {
   nitro: number
   /** True while the nitro boost is firing. */
   nitroActive: boolean
+  /** Bodywork damage accumulated this race, 0 (pristine) .. 1 (wrecked). */
+  damage: number
   steerInput: number
   handbrake: number
   lap: number

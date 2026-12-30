@@ -1,14 +1,15 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { RotateCcw } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { GRID_POSITION_OPTIONS, formatTime, type CameraMode, type GridPosition } from '@/lib/game/config'
 import {
   DEFAULT_CAR_ID,
   DEFAULT_TRACK_ID,
   getCar,
+  getCarStats,
   getPaint,
   getTrack,
+  getTrackGeometry,
   nextTrackId,
 } from '@/lib/game/catalog'
 import {
@@ -37,11 +38,12 @@ import type {
   RaceSetup,
 } from '@/lib/game/types'
 import type { RaceGame } from '@/lib/game/RaceGame'
-import { Brand } from './Brand'
 import { CareerScreen } from './CareerScreen'
 import { CreditsScreen } from './CreditsScreen'
 import { GarageScreen } from './GarageScreen'
 import { Hud } from './Hud'
+import { IntroScreen } from './IntroScreen'
+import { LoadingScreen } from './LoadingScreen'
 import { MainMenu, type MainDestination } from './MainMenu'
 import { PauseMenu } from './PauseMenu'
 import { PhotoOverlay } from './PhotoOverlay'
@@ -119,35 +121,6 @@ function loadSetup(): RaceSetup {
   }
 }
 
-function LoadingOverlay({ error, trackName }: { error: string | null; trackName: string }) {
-  return (
-    <div className="loading" role="status" aria-live="polite">
-      <Brand />
-      {error ? (
-        <>
-          <h1 className="loading__title">
-            Engine <em>offline</em>
-          </h1>
-          <p className="loading__text">{error}</p>
-          <button type="button" className="btn btn--primary" onClick={() => window.location.reload()}>
-            <RotateCcw aria-hidden="true" size={17} />
-            RELOAD
-          </button>
-        </>
-      ) : (
-        <>
-          <p className="kicker">BUILDING THE CIRCUIT</p>
-          <h1 className="loading__title">{trackName}</h1>
-          <div className="loading__bar">
-            <span />
-          </div>
-          <p className="loading__text">Preparing the grid · Warming tyres · Syncing telemetry</p>
-        </>
-      )}
-    </div>
-  )
-}
-
 interface ResultMeta {
   isNewPB: boolean
   standings: StandingRow[] | null
@@ -173,6 +146,8 @@ export function RaceExperience() {
   const [isTouch, setIsTouch] = useState(false)
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [bootError, setBootError] = useState<string | null>(null)
+  const [boot, setBoot] = useState({ progress: 3, step: 'Initialising' })
+  const [intro, setIntro] = useState(false)
   const [setup, setSetup] = useState<RaceSetup>(() => loadSetup())
   const [settings, setSettings] = useState<GameSettings>(DEFAULT_SETTINGS)
   const [career, setCareer] = useState<CareerState>({ ...DEFAULT_CAREER, points: {} })
@@ -261,13 +236,19 @@ export function RaceExperience() {
     setPhase('loading')
     setBootError(null)
     setMenuInfo(null)
+    setBoot({ progress: 4, step: 'Loading engine module' })
 
     void (async () => {
       try {
         const mod = await import('@/lib/game/RaceGame')
+        if (cancelled) return
+        setBoot({ progress: 15, step: 'Building circuit geometry' })
         await new Promise<void>((resolve) => {
           requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
         })
+        if (cancelled) return
+        setBoot({ progress: 24, step: 'Generating scenery and grid' })
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
         if (cancelled) return
         const game = new mod.RaceGame(
           canvas,
@@ -353,8 +334,39 @@ export function RaceExperience() {
         game.setShowcaseCar(setupRef.current.carId, setupRef.current.paintId)
         game.setAtmosphere(setupRef.current.weather, setupRef.current.timeOfDay)
         game.setMuted(mutedRef.current)
+
+        // Shader compilation + first full frame: async, so the loader shows real progress here.
+        setBoot({ progress: 58, step: 'Compiling shaders' })
+        await game.warmUp((f) => {
+          if (cancelled) return
+          const step = f < 0.55 ? 'Compiling shaders' : f < 0.85 ? 'Warming track surfaces' : 'Preparing the grid'
+          setBoot({ progress: Math.round(58 + f * 36), step })
+        })
+        if (cancelled) return
+
+        setBoot({ progress: 100, step: 'Ready on the grid' })
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+        if (cancelled) return
         setMenuInfo(game.getMenuInfo())
         setPhase('menu')
+
+        // Opening sequence: first visit of the session (force with ?intro=1, skip with ?skipintro=1).
+        const params = new URLSearchParams(window.location.search)
+        let seen = false
+        try {
+          seen = window.sessionStorage.getItem('apex.introSeen') === '1'
+        } catch {
+          seen = false
+        }
+        if (params.get('intro') === '1' || (!seen && params.get('skipintro') !== '1' && !pendingStartRef.current)) {
+          try {
+            window.sessionStorage.setItem('apex.introSeen', '1')
+          } catch {
+            /* storage unavailable — the intro simply plays again next reload */
+          }
+          setIntro(true)
+        }
+
         const pending = pendingStartRef.current
         if (pending) {
           pendingStartRef.current = null
@@ -512,6 +524,39 @@ export function RaceExperience() {
     else void document.documentElement.requestFullscreen().catch(() => {})
   }, [])
 
+  /* ---------------- cinematic opening sequence ---------------- */
+  const introIgnition = useCallback(() => gameRef.current?.ignition() ?? false, [])
+  const introHeadlights = useCallback((level: number) => gameRef.current?.setHeadlightLevel(level), [])
+  const finishIntro = useCallback(() => {
+    setIntro(false)
+    gameRef.current?.setIntroShot(false)
+  }, [])
+
+  useEffect(() => {
+    if (phase !== 'menu' || !intro) return
+    const game = gameRef.current
+    game?.setIntroShot(true)
+    game?.setHeadlightLevel(0)
+    return () => {
+      game?.setIntroShot(false)
+    }
+  }, [phase, intro])
+
+  /* ---------------- subtle interaction tick on every button ---------------- */
+  useEffect(() => {
+    const el = wrapRef.current
+    if (!el) return
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null
+      const btn = target?.closest('button')
+      if (!btn || (btn as HTMLButtonElement).disabled) return
+      gameRef.current?.enableAudio()
+      gameRef.current?.uiClick()
+    }
+    el.addEventListener('pointerdown', onDown, true)
+    return () => el.removeEventListener('pointerdown', onDown, true)
+  }, [])
+
   /* ---------------- race flow ---------------- */
 
   // iOS only shows the motion prompt inside a tap. Asking here means the gyro is already
@@ -639,6 +684,16 @@ export function RaceExperience() {
       if (dest === 'prep') {
         if (mode) changeSetup({ mode })
         setScreenNow('prep')
+      } else if (dest === 'quick') {
+        // One-tap grid launch with the current car, circuit and conditions.
+        const next: RaceSetup = { ...setupRef.current, mode: 'race' }
+        if (next.gridPosition === 'qualifying') next.gridPosition = 'pole'
+        careerRoundRef.current = null
+        setCareerRound(null)
+        setupRef.current = next
+        setSetup(next)
+        primeGyroPermission()
+        startRaceInternal(next)
       } else if (dest === 'settings') {
         setSettingsTab('graphics')
         setScreenNow('settings')
@@ -653,7 +708,7 @@ export function RaceExperience() {
         setScreenNow(dest)
       }
     },
-    [changeSetup, openGarage, openTracks, setScreenNow],
+    [changeSetup, openGarage, openTracks, primeGyroPermission, setScreenNow, startRaceInternal],
   )
 
   const handleStart = useCallback(() => {
@@ -874,6 +929,9 @@ export function RaceExperience() {
   const showPause = paused && (phase === 'countdown' || phase === 'racing')
   const showTouch = isTouch && (phase === 'countdown' || phase === 'racing') && !paused && !results && !photo
   const currentTrack = getTrack(setup.trackId)
+  const trackGeometry = useMemo(() => getTrackGeometry(currentTrack), [currentTrack])
+  const currentCar = getCar(setup.carId)
+  const currentCarStats = getCarStats(currentCar)
   const personalBest = pbs[setup.trackId] ?? null
   const nextLabel = results?.mode === 'career' ? (resultMeta.careerComplete ? 'VIEW CHAMPIONSHIP' : 'NEXT ROUND') : 'NEXT RACE'
 
@@ -881,9 +939,42 @@ export function RaceExperience() {
     <div ref={wrapRef} className={`race-root${isTouch ? ' race-root--touch' : ''}`}>
       <canvas key={setup.trackId} ref={canvasRef} className="race-canvas" aria-label="APEX Racing 3D view" />
 
-      {phase === 'loading' ? <LoadingOverlay error={bootError} trackName={currentTrack.name} /> : null}
+      {phase === 'loading' ? (
+        <LoadingScreen
+          progress={boot.progress}
+          step={boot.step}
+          error={bootError}
+          trackId={currentTrack.id}
+          trackName={currentTrack.name}
+          trackLocation={currentTrack.location}
+          trackMap={trackGeometry.mapPoints}
+          trackLengthKm={trackGeometry.lengthKm}
+          trackCorners={trackGeometry.corners}
+          carName={currentCar.name}
+          carClass={currentCar.carClass}
+          carHp={currentCarStats.hp}
+          carTopSpeed={currentCarStats.topSpeedKmh}
+          carZeroToHundred={currentCarStats.zeroToHundred}
+          onReload={() => window.location.reload()}
+        />
+      ) : null}
 
-      {phase === 'menu' && screen === 'menu' ? (
+      {phase === 'menu' && screen === 'menu' && intro ? (
+        <IntroScreen
+          carManufacturer={currentCar.manufacturer}
+          carName={currentCar.name}
+          carHp={currentCarStats.hp}
+          carTopSpeed={currentCarStats.topSpeedKmh}
+          carZeroToHundred={currentCarStats.zeroToHundred}
+          trackName={currentTrack.name}
+          trackLocation={currentTrack.location}
+          onIgnition={introIgnition}
+          onHeadlights={introHeadlights}
+          onDone={finishIntro}
+        />
+      ) : null}
+
+      {phase === 'menu' && screen === 'menu' && !intro ? (
         <MainMenu
           info={menuInfo}
           setup={setup}
@@ -942,7 +1033,7 @@ export function RaceExperience() {
 
       {phase === 'menu' && screen === 'credits' ? <CreditsScreen onBack={() => setScreenNow('menu')} /> : null}
 
-      {inRace && !photo && !results ? (
+      {inRace && !photo && !results && !showPause ? (
         <Hud
           gameRef={gameRef}
           phase={phase}
