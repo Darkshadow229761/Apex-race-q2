@@ -4,9 +4,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Camera, RotateCcw } from 'lucide-react'
 import type { RaceGame } from '@/lib/game/RaceGame'
 import type { TouchSettings } from '@/lib/game/settings'
+import { requestTiltPermission, tiltEngine, tiltNeedsPermission, tiltSupported } from '@/lib/game/tilt'
+import { TiltMeter, type TiltMeterHandle } from './TiltMeter'
 
 type PedalKey = 'throttle' | 'brake' | 'handbrake'
 type HoldButton = 'left' | 'right'
+type TiltState = 'off' | 'checking' | 'ready' | 'needs-permission' | 'denied' | 'unsupported'
 
 interface TouchControlsProps {
   gameRef: React.RefObject<RaceGame | null>
@@ -14,23 +17,16 @@ interface TouchControlsProps {
 }
 
 const FULL_LOCK_DRAG_PX = 82
-const TILT_FULL_LOCK_DEG = 20
-const TILT_DEADZONE_DEG = 1.6
 
 function clamp1(v: number) {
   return Math.min(1, Math.max(-1, v))
-}
-
-function supportsTilt() {
-  return typeof window !== 'undefined' && typeof window.DeviceOrientationEvent !== 'undefined'
 }
 
 export function TouchControls({ gameRef, touch }: TouchControlsProps) {
   const [pedals, setPedals] = useState<Record<PedalKey, boolean>>({ throttle: false, brake: false, handbrake: false })
   const [holds, setHolds] = useState<Record<HoldButton, boolean>>({ left: false, right: false })
   const [dragging, setDragging] = useState(false)
-  const [tiltEnabled, setTiltEnabled] = useState(false)
-  const [tiltNeedsPermission, setTiltNeedsPermission] = useState(false)
+  const [tiltState, setTiltState] = useState<TiltState>('off')
 
   const wheelRef = useRef<HTMLDivElement>(null)
   const padRef = useRef<HTMLDivElement>(null)
@@ -38,11 +34,20 @@ export function TouchControls({ gameRef, touch }: TouchControlsProps) {
   const steerPointerRef = useRef<number | null>(null)
   const steerLastXRef = useRef(0)
   const recenterRafRef = useRef(0)
-  const spinRef = useRef(0)
-  const tiltBaseRef = useRef<number | null>(null)
-  const tiltPointerRef = useRef(false)
+  const tiltMeterRef = useRef<TiltMeterHandle>(null)
+  const tiltSessionRef = useRef(0)
+  const tiltUnsubRef = useRef<(() => void) | null>(null)
+  const enableLockRef = useRef(0)
+  const aliveRef = useRef(true)
   const touchRef = useRef(touch)
   touchRef.current = touch
+
+  useEffect(() => {
+    aliveRef.current = true
+    return () => {
+      aliveRef.current = false
+    }
+  }, [])
 
   /* ---------------- analog steering ---------------- */
 
@@ -101,7 +106,6 @@ export function TouchControls({ gameRef, touch }: TouchControlsProps) {
     }
     steerPointerRef.current = e.pointerId
     steerLastXRef.current = e.clientX
-    tiltPointerRef.current = true
     setDragging(true)
     // re-grab continues from the wheel's current angle
     commitSteer(steerRef.current)
@@ -119,7 +123,6 @@ export function TouchControls({ gameRef, touch }: TouchControlsProps) {
   const onSteerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (steerPointerRef.current !== e.pointerId) return
     steerPointerRef.current = null
-    tiltPointerRef.current = false
     setDragging(false)
     recenter()
   }
@@ -176,64 +179,86 @@ export function TouchControls({ gameRef, touch }: TouchControlsProps) {
     onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
   })
 
-  /* ---------------- tilt steering (optional) ---------------- */
+  /* ---------------- tilt steering (device motion) ---------------- */
+
+  const stopTiltSession = useCallback(() => {
+    tiltSessionRef.current += 1
+    tiltUnsubRef.current?.()
+    tiltUnsubRef.current = null
+    tiltEngine.stop()
+    gameRef.current?.setTiltSteer(null)
+    tiltMeterRef.current?.update(null)
+  }, [gameRef])
+
+  const startTiltSession = useCallback(() => {
+    stopTiltSession()
+    const session = tiltSessionRef.current
+    tiltEngine.setSensitivity(touchRef.current.tiltSensitivity)
+    tiltEngine.start()
+    tiltUnsubRef.current = tiltEngine.subscribe((snapshot) => {
+      if (tiltSessionRef.current !== session) return
+      gameRef.current?.setTiltSteer(snapshot.steer)
+      tiltMeterRef.current?.update(snapshot)
+    })
+    setTiltState('ready')
+  }, [gameRef, stopTiltSession])
 
   useEffect(() => {
-    if (touch.steerMode !== 'tilt' || !supportsTilt()) {
-      setTiltNeedsPermission(false)
+    if (touch.steerMode !== 'tilt') {
+      stopTiltSession()
+      setTiltState('off')
       return
     }
-    const ctor = window.DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<'granted' | 'denied'> }
-    if (typeof ctor.requestPermission === 'function') {
-      // iOS requires an explicit user gesture before sensor events are delivered
-      setTiltNeedsPermission(true)
-    } else {
-      setTiltEnabled(true)
+    if (!tiltSupported()) {
+      setTiltState('unsupported')
+      return
     }
-  }, [touch.steerMode])
+    let cancelled = false
+    setTiltState('checking')
+    const arm = async () => {
+      if (tiltNeedsPermission()) {
+        // Safari remembers an earlier grant, so this resolves silently in later races;
+        // before the first grant it rejects outside a tap and we fall back to the button.
+        const result = await requestTiltPermission()
+        if (cancelled) return
+        tiltEngine.notePermission(result)
+        if (result === 'unsupported') {
+          setTiltState('unsupported')
+          return
+        }
+        if (result !== 'granted') {
+          setTiltState('needs-permission')
+          return
+        }
+      }
+      if (cancelled) return
+      startTiltSession()
+    }
+    void arm()
+    return () => {
+      cancelled = true
+      stopTiltSession()
+    }
+  }, [touch.steerMode, startTiltSession, stopTiltSession])
 
   useEffect(() => {
-    if (touch.steerMode !== 'tilt' || !tiltEnabled) return
-    tiltBaseRef.current = null
-    const readAngle = (ev: DeviceOrientationEvent) => {
-      const legacy = (window as unknown as { orientation?: number }).orientation ?? 0
-      const angle = screen.orientation?.angle || legacy || 0
-      const gamma = ev.gamma ?? 0
-      const beta = ev.beta ?? 0
-      if (angle === 90) return -beta
-      if (angle === -90 || angle === 270) return beta
-      if (angle === 180) return -gamma
-      return gamma
-    }
-    const onOrientation = (ev: DeviceOrientationEvent) => {
-      const raw = readAngle(ev)
-      if (tiltBaseRef.current == null) tiltBaseRef.current = raw
-      if (tiltPointerRef.current) return
-      const delta = raw - tiltBaseRef.current
-      const mag = Math.abs(delta)
-      // readAngle tilts positive to the right; positive steer is a left turn
-      const value = mag < TILT_DEADZONE_DEG ? 0 : -clamp1((delta / TILT_FULL_LOCK_DEG) * touchRef.current.sensitivity)
-      gameRef.current?.setTiltSteer(value)
-      if (wheelRef.current) wheelRef.current.style.transform = `rotate(${(-value * 150).toFixed(1)}deg)`
-    }
-    window.addEventListener('deviceorientation', onOrientation)
-    return () => {
-      window.removeEventListener('deviceorientation', onOrientation)
-      gameRef.current?.setTiltSteer(null)
-    }
-  }, [gameRef, tiltEnabled, touch.steerMode])
+    tiltEngine.setSensitivity(touch.tiltSensitivity)
+  }, [touch.tiltSensitivity])
 
-  const enableTilt = async () => {
-    try {
-      const ctor = window.DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<'granted' | 'denied'> }
-      const result = typeof ctor.requestPermission === 'function' ? await ctor.requestPermission() : 'granted'
-      if (result === 'granted') {
-        setTiltEnabled(true)
-        setTiltNeedsPermission(false)
-      }
-    } catch {
-      /* permission dismissed */
-    }
+  const enableTilt = (e: React.SyntheticEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const now = performance.now()
+    if (now - enableLockRef.current < 600) return
+    enableLockRef.current = now
+    setTiltState('checking')
+    void requestTiltPermission().then((result) => {
+      if (!aliveRef.current) return
+      tiltEngine.notePermission(result)
+      if (result === 'granted') startTiltSession()
+      else if (result === 'unsupported') setTiltState('unsupported')
+      else setTiltState('denied')
+    })
   }
 
   // Pointer-down gives instant response while click keeps the chip keyboard-accessible;
@@ -251,7 +276,6 @@ export function TouchControls({ gameRef, touch }: TouchControlsProps) {
   const releaseAll = useCallback(() => {
     cancelRecenter()
     steerPointerRef.current = null
-    tiltPointerRef.current = false
     const game = gameRef.current
     if (!game) return
     ;(['left', 'right', 'throttle', 'brake', 'handbrake'] as const).forEach((k) => game.setTouch(k, false))
@@ -279,7 +303,6 @@ export function TouchControls({ gameRef, touch }: TouchControlsProps) {
     const onReset = () => {
       cancelRecenter()
       steerPointerRef.current = null
-      tiltPointerRef.current = false
       paintSteer(0)
       setPedals({ throttle: false, brake: false, handbrake: false })
       setHolds({ left: false, right: false })
@@ -294,7 +317,7 @@ export function TouchControls({ gameRef, touch }: TouchControlsProps) {
 
   const mode = touch.steerMode
   const layoutClass = touch.layout === 'mirrored' ? ' touch--mirrored' : ''
-  const steeringInteractive = mode !== 'buttons'
+  const steeringInteractive = mode === 'wheel'
 
   return (
     <div
@@ -325,10 +348,33 @@ export function TouchControls({ gameRef, touch }: TouchControlsProps) {
               <ArrowRight aria-hidden="true" strokeWidth={2.2} size={26} />
             </button>
           </div>
+        ) : mode === 'tilt' ? (
+          <div className="touch-tilt">
+            <TiltMeter ref={tiltMeterRef} variant="hud" />
+            {tiltState === 'needs-permission' || tiltState === 'denied' ? (
+              <button
+                type="button"
+                className="touch-tilt__enable"
+                onPointerDown={enableTilt}
+                onClick={enableTilt}
+                onContextMenu={(e) => e.preventDefault()}
+              >
+                {tiltState === 'denied' ? 'ALLOW MOTION ACCESS' : 'ENABLE TILT'}
+              </button>
+            ) : null}
+            {tiltState === 'denied' ? (
+              <p className="touch-tilt__note">
+                Motion access is blocked. Allow Motion &amp; Orientation in your browser&apos;s site settings, then reload.
+              </p>
+            ) : null}
+            {tiltState === 'unsupported' ? (
+              <p className="touch-tilt__note">No motion sensor detected. Pick ARROWS or WHEEL in Settings.</p>
+            ) : null}
+          </div>
         ) : (
           <div
             ref={padRef}
-            className={`touch-wheel${dragging ? ' is-dragging' : ''}${mode === 'tilt' ? ' touch-wheel--tilt' : ''}`}
+            className={`touch-wheel${dragging ? ' is-dragging' : ''}`}
             aria-label="Analog steering — drag left or right"
             onPointerDown={steeringInteractive ? onSteerDown : undefined}
             onPointerMove={steeringInteractive ? onSteerMove : undefined}
@@ -348,22 +394,7 @@ export function TouchControls({ gameRef, touch }: TouchControlsProps) {
                 </svg>
               </div>
             </div>
-            <span className="touch-wheel__hint">
-              {mode === 'tilt' ? 'TILT MODE' : 'DRAG TO STEER'}
-            </span>
-            {mode === 'tilt' && tiltNeedsPermission ? (
-              <button
-                type="button"
-                className="touch-wheel__permit"
-                onPointerDown={(e) => {
-                  e.preventDefault()
-                  e.stopPropagation()
-                  void enableTilt()
-                }}
-              >
-                ENABLE TILT
-              </button>
-            ) : null}
+            <span className="touch-wheel__hint">DRAG TO STEER</span>
           </div>
         )}
       </div>

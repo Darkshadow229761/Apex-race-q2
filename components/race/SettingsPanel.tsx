@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { RotateCcw } from 'lucide-react'
 import {
   CONTROL_ACTIONS,
@@ -17,6 +17,14 @@ import {
   type TouchLayout,
   type TouchSteerMode,
 } from '@/lib/game/settings'
+import {
+  requestTiltPermission,
+  tiltEngine,
+  tiltNeedsPermission,
+  tiltSupported,
+  type TiltSnapshot,
+} from '@/lib/game/tilt'
+import { TiltMeter, type TiltMeterHandle } from './TiltMeter'
 import { Segmented, SliderRow, ToggleRow } from './ui'
 
 export type SettingsTab = 'graphics' | 'driving' | 'audio' | 'controls'
@@ -444,39 +452,148 @@ function ControlsPanel({ settings, onChange }: PanelProps) {
   )
 }
 
+type TiltSetup = 'idle' | 'checking' | 'ready' | 'denied' | 'unsupported'
+
+const EMPTY_READOUT = { status: '', neutral: '' } as const
+
+function describeTilt(snapshot: TiltSnapshot): string {
+  switch (snapshot.state) {
+    case 'waiting':
+      return 'SYNCING MOTION SENSOR…'
+    case 'calibrating':
+      return 'CALIBRATING — HOLD YOUR RACING GRIP STEADY'
+    case 'active':
+      return snapshot.gyro ? 'READY · GYRO + TILT FUSION ACTIVE' : 'READY · TILT SENSOR ACTIVE'
+    case 'unavailable':
+      return 'NO SENSOR DATA — CHECK BROWSER MOTION SETTINGS'
+    default:
+      return ''
+  }
+}
+
 function TouchControlsSection({ settings, onChange }: PanelProps) {
   const t = settings.touch
   const set = (patch: Partial<GameSettings['touch']>) => onChange({ ...settings, touch: { ...t, ...patch } })
+  const tiltMode = t.steerMode === 'tilt'
+
+  const [tiltSetup, setTiltSetup] = useState<TiltSetup>(() =>
+    t.steerMode === 'tilt' ? (tiltSupported() ? 'checking' : 'unsupported') : 'idle',
+  )
+  const [tiltReadout, setTiltReadout] = useState<{ status: string; neutral: string }>(EMPTY_READOUT)
+  const meterRef = useRef<TiltMeterHandle>(null)
+  const stopPreviewRef = useRef<(() => void) | null>(null)
+  const armRef = useRef(0)
+  const tiltSensitivityRef = useRef(t.tiltSensitivity)
+  tiltSensitivityRef.current = t.tiltSensitivity
+  const tiltAtMount = useRef(t.steerMode === 'tilt')
+
+  const releaseSensors = useCallback(() => {
+    armRef.current += 1
+    stopPreviewRef.current?.()
+    stopPreviewRef.current = null
+    tiltEngine.stop()
+    meterRef.current?.update(null)
+  }, [])
+
+  // Starts the live sensor preview. Must be called synchronously from a tap/click the first
+  // time so Safari can show its motion-access prompt inside the user gesture.
+  const armSensors = useCallback(async () => {
+    if (!tiltSupported()) {
+      setTiltSetup('unsupported')
+      return
+    }
+    const arm = ++armRef.current
+    setTiltSetup('checking')
+    if (tiltNeedsPermission()) {
+      const result = await requestTiltPermission()
+      if (armRef.current !== arm) return
+      tiltEngine.notePermission(result)
+      if (result === 'unsupported') {
+        setTiltSetup('unsupported')
+        return
+      }
+      if (result !== 'granted') {
+        setTiltSetup('denied')
+        return
+      }
+    }
+    if (armRef.current !== arm) return
+    stopPreviewRef.current?.()
+    tiltEngine.setSensitivity(tiltSensitivityRef.current)
+    tiltEngine.start()
+    let raf = 0
+    const paint = () => {
+      const snapshot = tiltEngine.getSnapshot()
+      meterRef.current?.update(snapshot)
+      const status = describeTilt(snapshot)
+      const neutral = `Neutral checked at ${snapshot.neutralDeg >= 0 ? '+' : '−'}${Math.abs(snapshot.neutralDeg).toFixed(1)}°`
+      setTiltReadout((prev) => (prev.status === status && prev.neutral === neutral ? prev : { status, neutral }))
+      raf = requestAnimationFrame(paint)
+    }
+    raf = requestAnimationFrame(paint)
+    stopPreviewRef.current = () => cancelAnimationFrame(raf)
+    setTiltSetup('ready')
+  }, [])
+
+  useEffect(() => {
+    if (tiltMode) return
+    releaseSensors()
+    setTiltSetup('idle')
+    setTiltReadout(EMPTY_READOUT)
+  }, [tiltMode, releaseSensors])
+
+  useEffect(() => {
+    // Returning to the panel with tilt already selected: re-arm the preview when the browser
+    // still remembers the permission from earlier in this session.
+    if (tiltAtMount.current) void armSensors()
+    return () => {
+      armRef.current += 1
+      stopPreviewRef.current?.()
+      stopPreviewRef.current = null
+      tiltEngine.stop()
+    }
+  }, [armSensors])
+
+  const recalibrate = () => {
+    if (tiltSetup !== 'ready') return
+    tiltEngine.recalibrate()
+    setTiltReadout((prev) => ({ ...prev, status: 'CALIBRATING — HOLD YOUR RACING GRIP STEADY' }))
+  }
+
+  const statusText =
+    tiltSetup === 'unsupported'
+      ? 'This device has no motion sensor.'
+      : tiltSetup === 'denied'
+        ? 'Motion access is blocked. Allow Motion & Orientation in your browser site settings, then reload.'
+        : tiltSetup === 'checking'
+          ? 'Waiting for motion access…'
+          : tiltReadout.status
+
   return (
     <section className="settings-group">
       <h3 className="settings-group__title">Touch Controls</h3>
       <div className="field-row">
         <div className="field-row__text">
           <span className="field-row__label">Steering Mode</span>
-          <span className="field-row__hint">Analog wheel drag, instant left/right buttons, or device tilt</span>
+          <span className="field-row__hint">Tilt steering, touch arrows, or virtual steering wheel</span>
         </div>
         <Segmented
           label="Touch steering mode"
           small
           value={t.steerMode}
-          onChange={(v) => set({ steerMode: v as TouchSteerMode })}
+          onChange={(v) => {
+            const mode = v as TouchSteerMode
+            set({ steerMode: mode })
+            // Arm inside the tap so the browser can ask for motion access in the gesture.
+            if (mode === 'tilt') void armSensors()
+          }}
           options={[
-            { value: 'wheel', label: 'WHEEL' },
-            { value: 'buttons', label: 'BUTTONS' },
-            { value: 'tilt', label: 'TILT' },
+            { value: 'tilt', label: 'TILT', title: 'Tilt steering' },
+            { value: 'buttons', label: 'ARROWS', title: 'Touch arrows' },
+            { value: 'wheel', label: 'WHEEL', title: 'Virtual steering wheel' },
           ]}
         />
       </div>
-      <SliderRow
-        label="Touch Steering Sensitivity"
-        hint="Drag distance (or tilt angle) needed for full lock"
-        value={t.sensitivity}
-        min={0.6}
-        max={1.6}
-        step={0.05}
-        onChange={(v) => set({ sensitivity: v })}
-        format={(v) => `${v.toFixed(2)}×`}
-      />
       <div className="field-row">
         <div className="field-row__text">
           <span className="field-row__label">Control Layout</span>
@@ -493,6 +610,60 @@ function TouchControlsSection({ settings, onChange }: PanelProps) {
           ]}
         />
       </div>
+      {t.steerMode === 'wheel' ? (
+        <SliderRow
+          label="Wheel Steering Sensitivity"
+          hint="Drag distance needed for full lock on the virtual wheel"
+          value={t.sensitivity}
+          min={0.6}
+          max={1.6}
+          step={0.05}
+          onChange={(v) => set({ sensitivity: v })}
+          format={(v) => `${v.toFixed(2)}×`}
+        />
+      ) : null}
+      {t.steerMode === 'tilt' ? (
+        <>
+          <SliderRow
+            label="Tilt Steering Sensitivity"
+            hint="Higher values need less tilt to reach full lock"
+            value={t.tiltSensitivity}
+            min={0.5}
+            max={2}
+            step={0.05}
+            onChange={(v) => set({ tiltSensitivity: v })}
+            format={(v) => `${v.toFixed(2)}×`}
+          />
+          <div className="tilt-cal">
+            <TiltMeter ref={meterRef} variant="panel" title="Live Tilt" className="tilt-cal__meter" />
+            <div className="tilt-cal__info">
+              <p className="tilt-cal__status" aria-live="polite">
+                {statusText}
+              </p>
+              <p className="tilt-cal__neutral tnum">
+                {tiltSetup === 'ready' && tiltReadout.neutral
+                  ? tiltReadout.neutral
+                  : 'Hold the phone in your racing grip and tap recalibrate. Neutral is also set automatically at the start of every race.'}
+              </p>
+              {tiltSetup === 'denied' ? (
+                <button type="button" className="btn btn--primary btn--sm" onClick={() => void armSensors()}>
+                  ENABLE MOTION SENSORS
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  onClick={recalibrate}
+                  disabled={tiltSetup !== 'ready'}
+                >
+                  <RotateCcw aria-hidden="true" size={15} />
+                  RECALIBRATE
+                </button>
+              )}
+            </div>
+          </div>
+        </>
+      ) : null}
     </section>
   )
 }

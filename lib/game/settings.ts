@@ -76,6 +76,8 @@ export interface ControlSettings {
 export interface TouchSettings {
   steerMode: TouchSteerMode
   sensitivity: number
+  /** Scales the tilt angle needed for full lock when steering by device motion. */
+  tiltSensitivity: number
   layout: TouchLayout
 }
 
@@ -224,6 +226,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   touch: {
     steerMode: 'wheel',
     sensitivity: 1,
+    tiltSensitivity: 1,
     layout: 'standard',
   },
   ui: {
@@ -255,9 +258,17 @@ function mergeSettings(raw: Partial<GameSettings> | null | undefined): GameSetti
       bindings: { ...DEFAULT_BINDINGS, ...(r.controls?.bindings ?? {}) },
       gamepadEnabled: r.controls?.gamepadEnabled ?? DEFAULT_SETTINGS.controls.gamepadEnabled,
     },
-    touch: { ...DEFAULT_SETTINGS.touch, ...(r.touch ?? {}) },
+    touch: mergeTouch(r.touch),
     ui: { ...DEFAULT_SETTINGS.ui, ...(r.ui ?? {}) },
   }
+}
+
+function mergeTouch(raw: Partial<TouchSettings> | null | undefined): TouchSettings {
+  const merged = { ...DEFAULT_SETTINGS.touch, ...(raw ?? {}) }
+  const tilt = merged.tiltSensitivity
+  // Builds saved before tilt steering existed have no tilt sensitivity — fall back to default.
+  merged.tiltSensitivity = typeof tilt === 'number' && Number.isFinite(tilt) ? Math.min(2, Math.max(0.5, tilt)) : 1
+  return merged
 }
 
 export function loadSettings(): GameSettings {
