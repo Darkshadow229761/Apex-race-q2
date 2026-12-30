@@ -4011,16 +4011,17 @@ table.laps-table tr.is-best td {
   box-shadow: 0 0 20px rgba(110, 214, 255, 0.7);
 }
 
-/* tilt steering gauge (in-race, replaces the steering wheel in tilt mode) */
-.touch-tilt {
+/* steering wheel stack: the wheel stays visible in gyro mode, with a compact enable
+   chip above it only while motion access is still pending or blocked */
+.touch__wheel-stack {
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 8px;
-  width: clamp(148px, 36vw, 200px);
-  pointer-events: none;
+  max-width: clamp(180px, 46vw, 240px);
 }
 
-.touch-tilt__enable {
+.touch-gyro-enable {
   pointer-events: auto;
   padding: 10px 12px;
   border: 1px solid rgba(255, 255, 255, 0.3);
@@ -4034,6 +4035,7 @@ table.laps-table tr.is-best td {
   font-size: 0.62rem;
   letter-spacing: 0.18em;
   text-transform: uppercase;
+  white-space: nowrap;
   touch-action: none;
   -webkit-user-select: none;
   user-select: none;
@@ -4042,21 +4044,22 @@ table.laps-table tr.is-best td {
     transform 0.08s linear;
 }
 
-.touch-tilt__enable:active {
+.touch-gyro-enable:active {
   background: rgba(225, 6, 0, 0.55);
   transform: scale(0.97);
 }
 
-.touch-tilt__note {
+.touch-gyro-note {
   margin: 0;
   font-size: 0.6rem;
   line-height: 1.5;
   letter-spacing: 0.06em;
+  text-align: center;
   color: rgba(255, 255, 255, 0.72);
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
 }
 
-/* shared tilt meter — HUD gauge and settings live preview */
+/* tilt meter — settings live calibration preview */
 .tilt-meter {
   display: flex;
   flex-direction: column;

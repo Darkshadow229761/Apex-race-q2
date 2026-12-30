@@ -56,7 +56,7 @@ export const TiltMeter = forwardRef<TiltMeterHandle, TiltMeterProps>(function Ti
           Math.abs(deg) < 0.5 || !live ? '0°' : `${Math.abs(Math.round(deg))}° ${deg > 0 ? 'R' : 'L'}`
       }
       if (statusRef.current) {
-        statusRef.current.textContent = state === 'active' && snapshot?.gyro ? 'GYRO + TILT' : STATUS_TEXT[state]
+        statusRef.current.textContent = STATUS_TEXT[state]
       }
       if (root.dataset.state !== state) root.dataset.state = state
       root.setAttribute('aria-valuenow', right.toFixed(2))

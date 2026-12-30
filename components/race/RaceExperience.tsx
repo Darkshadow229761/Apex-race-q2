@@ -26,6 +26,7 @@ import {
   type StandingRow,
 } from '@/lib/game/progress'
 import { DEFAULT_SETTINGS, loadSettings, resolveAutoGraphics, saveSettings, type GameSettings, type HudMode } from '@/lib/game/settings'
+import { requestTiltPermission, tiltEngine, tiltNeedsPermission, tiltSupported } from '@/lib/game/tilt'
 import type {
   MenuInfo,
   RaceAssists,
@@ -512,9 +513,20 @@ export function RaceExperience() {
   }, [])
 
   /* ---------------- race flow ---------------- */
+
+  // iOS only shows the motion prompt inside a tap. Asking here means the gyro is already
+  // authorised when the race controls mount; the pending request is shared with them.
+  const primeGyroPermission = useCallback(() => {
+    if (settingsRef.current.touch.gyroEnabled === false) return
+    if (!tiltSupported() || !tiltNeedsPermission()) return
+    void requestTiltPermission().then((result) => tiltEngine.notePermission(result))
+  }, [])
+
   const startRaceInternal = useCallback((next: RaceSetup) => {
     const game = gameRef.current
     if (!game) return
+    // Every race auto-zeros straight-ahead to the player's current grip.
+    tiltEngine.invalidateCalibration()
     if (next.trackId !== setupRef.current.trackId) {
       pendingStartRef.current = next
       setupRef.current = next
@@ -645,12 +657,15 @@ export function RaceExperience() {
   )
 
   const handleStart = useCallback(() => {
+    primeGyroPermission()
     startRaceInternal(setupRef.current)
-  }, [startRaceInternal])
+  }, [primeGyroPermission, startRaceInternal])
 
   const handleRestart = useCallback(() => {
     const game = gameRef.current
     if (!game) return
+    primeGyroPermission()
+    tiltEngine.invalidateCalibration()
     setResults(null)
     setEvents([])
     setPaused(false)
@@ -661,7 +676,7 @@ export function RaceExperience() {
     pbBeforeRef.current = pb
     setRacePbBefore(pb)
     game.restartRace()
-  }, [])
+  }, [primeGyroPermission])
 
   const launchRace = useCallback(
     (next: RaceSetup) => {

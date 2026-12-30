@@ -581,7 +581,7 @@ export class RaceGame {
     this.collisionCooldown = 0
     this.lastGear.clear()
     this.lastWallFx.clear()
-    this.input.clear(false)
+    this.input.clear()
     this.input.setSuspended(false)
 
     this.aiActive = setup.mode === 'race' || setup.mode === 'career'
@@ -672,13 +672,9 @@ export class RaceGame {
     this.input.setTouch(key, pressed)
   }
 
-  /** Analog steering from the touch wheel or the device tilt sensor (-1..1, null = released). */
+  /** Analog steering from the steering wheel (touch drag or tilt, -1..1, null = released). */
   setTouchSteer(value: number | null) {
     this.input.setTouchSteer(value)
-  }
-
-  setTiltSteer(value: number | null) {
-    this.input.setTiltSteer(value)
   }
 
   /** Skip the remaining countdown straight to green. */

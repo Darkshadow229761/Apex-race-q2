@@ -5,7 +5,6 @@ import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Camera, RotateCcw, Zap } fro
 import type { RaceGame } from '@/lib/game/RaceGame'
 import type { TouchSettings } from '@/lib/game/settings'
 import { requestTiltPermission, tiltEngine, tiltNeedsPermission, tiltSupported } from '@/lib/game/tilt'
-import { TiltMeter, type TiltMeterHandle } from './TiltMeter'
 
 type PedalKey = 'throttle' | 'brake' | 'handbrake' | 'nitro'
 type HoldButton = 'left' | 'right'
@@ -17,9 +16,23 @@ interface TouchControlsProps {
 }
 
 const FULL_LOCK_DRAG_PX = 82
+/** Time constant for handing steering back from a manual drag to the live gyro command. */
+const OVERRIDE_RELEASE_TAU_S = 0.11
+/** Exponential recentre rate for the manual wheel when gyro is not driving. */
+const MANUAL_RECENTER_RATE = 18
+const MANUAL_EPSILON = 0.012
+/** Wheel rotation at full lock, matching the rotor artwork. */
+const WHEEL_MAX_ROTATION_DEG = 150
 
 function clamp1(v: number) {
   return Math.min(1, Math.max(-1, v))
+}
+
+interface ManualSteer {
+  active: boolean
+  pointerId: number | null
+  lastX: number
+  value: number
 }
 
 export function TouchControls({ gameRef, touch }: TouchControlsProps) {
@@ -31,14 +44,19 @@ export function TouchControls({ gameRef, touch }: TouchControlsProps) {
   const [tiltState, setTiltState] = useState<TiltState>(() =>
     gyroRequested ? (tiltSupported() ? 'checking' : 'unsupported') : 'off',
   )
+  // True only while the sensor is actually streaming and has steering authority.
+  const [gyroLive, setGyroLive] = useState(false)
 
   const wheelRef = useRef<HTMLDivElement>(null)
   const padRef = useRef<HTMLDivElement>(null)
+  /** Last steering command painted on the wheel and sent to the game (-1..1, positive = left). */
   const steerRef = useRef(0)
-  const steerPointerRef = useRef<number | null>(null)
-  const steerLastXRef = useRef(0)
-  const recenterRafRef = useRef(0)
-  const tiltMeterRef = useRef<TiltMeterHandle>(null)
+  const manualRef = useRef<ManualSteer>({ active: false, pointerId: null, lastX: 0, value: 0 })
+  /** 1 while manual input owns steering, decays to 0 to hand control back to the gyro. */
+  const overrideRef = useRef(0)
+  const gyroSteerRef = useRef(0)
+  /** True while the tilt sensor has steering authority (including its calibration hold). */
+  const gyroLiveRef = useRef(false)
   const tiltSessionRef = useRef(0)
   const tiltUnsubRef = useRef<(() => void) | null>(null)
   const enableLockRef = useRef(0)
@@ -53,82 +71,137 @@ export function TouchControls({ gameRef, touch }: TouchControlsProps) {
     }
   }, [])
 
-  /* ---------------- analog steering ---------------- */
+  /* ---------------- wheel rendering ---------------- */
 
   const paintSteer = useCallback((value: number) => {
     const v = clamp1(value)
     steerRef.current = v
     // positive steer is a left turn, i.e. anticlockwise on the wheel
-    if (wheelRef.current) wheelRef.current.style.transform = `rotate(${(-v * 150).toFixed(1)}deg)`
+    if (wheelRef.current) wheelRef.current.style.transform = `rotate(${(-v * WHEEL_MAX_ROTATION_DEG).toFixed(1)}deg)`
     if (padRef.current) padRef.current.style.setProperty('--steer', v.toFixed(3))
   }, [])
 
-  const commitSteer = useCallback(
-    (value: number | null) => {
-      gameRef.current?.setTouchSteer(value)
-      if (value == null) paintSteer(0)
-      else paintSteer(value)
-    },
-    [gameRef, paintSteer],
-  )
+  /* ---------------- steering arbitration (one rAF loop) ---------------- */
 
-  const cancelRecenter = () => {
-    if (recenterRafRef.current) {
-      cancelAnimationFrame(recenterRafRef.current)
-      recenterRafRef.current = 0
-    }
-  }
-
-  // Steering returns to centre quickly on release (exponential, ~90% in 0.12s)
-  const recenter = useCallback(() => {
-    cancelRecenter()
+  useEffect(() => {
+    let raf = 0
     let last = performance.now()
+
     const tick = (now: number) => {
-      const dt = Math.min(0.05, (now - last) / 1000)
+      raf = requestAnimationFrame(tick)
+      const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000))
       last = now
-      const next = steerRef.current * Math.exp(-dt * 18)
-      if (Math.abs(next) < 0.012) {
-        recenterRafRef.current = 0
-        commitSteer(null)
+      const game = gameRef.current
+      if (!game) return
+      const manual = manualRef.current
+
+      if (gyroLiveRef.current) {
+        // Gyro steering drives the wheel; a manual drag temporarily takes over, and after
+        // release the command blends smoothly back to the live gyro angle.
+        if (manual.active) {
+          overrideRef.current = 1
+          paintSteer(manual.value)
+          game.setTouchSteer(manual.value)
+          return
+        }
+        let weight = overrideRef.current
+        if (weight > 0) {
+          weight *= Math.exp(-dt / OVERRIDE_RELEASE_TAU_S)
+          if (weight < 0.01) weight = 0
+          overrideRef.current = weight
+        }
+        const gyro = gyroSteerRef.current
+        if (weight === 0) {
+          // Keep the manual anchor on the live wheel angle so the next grab starts there.
+          manual.value = gyro
+          paintSteer(gyro)
+          game.setTouchSteer(gyro)
+        } else {
+          const blended = gyro + (manual.value - gyro) * weight
+          paintSteer(blended)
+          game.setTouchSteer(blended)
+        }
         return
       }
-      commitSteer(next)
-      recenterRafRef.current = requestAnimationFrame(tick)
+
+      // Gyro is off, unavailable or not permitted yet: manual steering owns the wheel.
+      if (touchRef.current.steerMode === 'buttons') {
+        manual.active = false
+        manual.pointerId = null
+        manual.value = 0
+        overrideRef.current = 0
+        gyroSteerRef.current = 0
+        paintSteer(0)
+        game.setTouchSteer(null)
+        return
+      }
+      if (manual.active) {
+        paintSteer(manual.value)
+        game.setTouchSteer(manual.value)
+        return
+      }
+      if (manual.value !== 0) {
+        const next = manual.value * Math.exp(-dt * MANUAL_RECENTER_RATE)
+        if (Math.abs(next) < MANUAL_EPSILON) {
+          manual.value = 0
+          paintSteer(0)
+          game.setTouchSteer(null)
+        } else {
+          manual.value = next
+          paintSteer(next)
+          game.setTouchSteer(next)
+        }
+        return
+      }
+      // Released and centred: drop the analog command so keyboard/gamepad steering is untouched.
+      game.setTouchSteer(null)
     }
-    recenterRafRef.current = requestAnimationFrame(tick)
-  }, [commitSteer])
+
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [gameRef, paintSteer])
+
+  /* ---------------- wheel drag (manual override) ---------------- */
 
   const onSteerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (touchRef.current.steerMode === 'buttons') return
+    const manual = manualRef.current
+    if (manual.pointerId !== null) return
     e.preventDefault()
-    if (steerPointerRef.current !== null) return
-    cancelRecenter()
     try {
       e.currentTarget.setPointerCapture(e.pointerId)
     } catch {
       /* pointer already released */
     }
-    steerPointerRef.current = e.pointerId
-    steerLastXRef.current = e.clientX
+    manual.pointerId = e.pointerId
+    manual.active = true
+    manual.lastX = e.clientX
+    // Continue from the wheel's current angle (which the gyro may be holding).
+    manual.value = steerRef.current
+    if (gyroLiveRef.current) overrideRef.current = 1
     setDragging(true)
-    // re-grab continues from the wheel's current angle
-    commitSteer(steerRef.current)
   }
 
   const onSteerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (steerPointerRef.current !== e.pointerId) return
+    const manual = manualRef.current
+    if (manual.pointerId !== e.pointerId) return
     e.preventDefault()
-    const dx = e.clientX - steerLastXRef.current
-    steerLastXRef.current = e.clientX
+    const dx = e.clientX - manual.lastX
+    manual.lastX = e.clientX
     const sens = touchRef.current.sensitivity
-    commitSteer(steerRef.current - (dx / FULL_LOCK_DRAG_PX) * sens)
+    manual.value = clamp1(manual.value - (dx / FULL_LOCK_DRAG_PX) * sens)
+    if (manual.active) {
+      paintSteer(manual.value)
+      gameRef.current?.setTouchSteer(manual.value)
+    }
   }
 
   const onSteerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (steerPointerRef.current !== e.pointerId) return
-    steerPointerRef.current = null
+    const manual = manualRef.current
+    if (manual.pointerId !== e.pointerId) return
+    manual.pointerId = null
+    manual.active = false
     setDragging(false)
-    recenter()
+    // The rAF loop blends back to the gyro when live, or recentres the manual wheel otherwise.
   }
 
   /* ---------------- buttons-mode steering (instant press/release) ---------------- */
@@ -183,35 +256,42 @@ export function TouchControls({ gameRef, touch }: TouchControlsProps) {
     onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
   })
 
-  /* ---------------- tilt steering (device motion) ---------------- */
+  /* ---------------- tilt steering session ---------------- */
+
+  const setGyroAuthority = useCallback((live: boolean) => {
+    if (gyroLiveRef.current === live) return
+    gyroLiveRef.current = live
+    // If the wheel was being held manually while the sensor came online, ease that angle
+    // into the gyro command instead of snapping.
+    if (live) overrideRef.current = 1
+    if (aliveRef.current) setGyroLive(live)
+  }, [])
 
   const stopTiltSession = useCallback(() => {
     tiltSessionRef.current += 1
     tiltUnsubRef.current?.()
     tiltUnsubRef.current = null
+    setGyroAuthority(false)
+    gyroSteerRef.current = 0
     tiltEngine.stop()
-    gameRef.current?.setTiltSteer(null)
-    tiltMeterRef.current?.update(null)
-  }, [gameRef])
+  }, [setGyroAuthority])
 
   const startTiltSession = useCallback(() => {
     stopTiltSession()
     const session = tiltSessionRef.current
     tiltEngine.setSensitivity(touchRef.current.tiltSensitivity)
     tiltEngine.start()
+    // The sensor only takes steering authority once samples are actually arriving; until
+    // then (or after a stream stall) the manual wheel stays in control, and the session
+    // keeps listening so it can take over again when samples resume.
     tiltUnsubRef.current = tiltEngine.subscribe((snapshot) => {
       if (tiltSessionRef.current !== session) return
-      if (snapshot.state === 'unavailable') {
-        // No sensor stream on this device after all — drop back to the selected manual mode.
-        setTiltState('unsupported')
-        stopTiltSession()
-        return
-      }
-      gameRef.current?.setTiltSteer(snapshot.steer)
-      tiltMeterRef.current?.update(snapshot)
+      const live = snapshot.state === 'calibrating' || snapshot.state === 'active'
+      setGyroAuthority(live)
+      gyroSteerRef.current = live ? snapshot.steer : 0
     })
     setTiltState('ready')
-  }, [gameRef, stopTiltSession])
+  }, [setGyroAuthority, stopTiltSession])
 
   useEffect(() => {
     if (!gyroRequested) {
@@ -220,6 +300,7 @@ export function TouchControls({ gameRef, touch }: TouchControlsProps) {
       return
     }
     if (!tiltSupported()) {
+      stopTiltSession()
       setTiltState('unsupported')
       return
     }
@@ -284,35 +365,26 @@ export function TouchControls({ gameRef, touch }: TouchControlsProps) {
   /* ---------------- lifecycle: release everything cleanly ---------------- */
 
   const releaseAll = useCallback(() => {
-    cancelRecenter()
-    steerPointerRef.current = null
+    const manual = manualRef.current
+    manual.pointerId = null
+    manual.active = false
+    manual.value = 0
+    overrideRef.current = 0
+    gyroSteerRef.current = 0
+    paintSteer(0)
     const game = gameRef.current
     if (!game) return
     ;(['left', 'right', 'throttle', 'brake', 'handbrake', 'nitro'] as const).forEach((k) => game.setTouch(k, false))
     game.setTouchSteer(null)
-    game.setTiltSteer(null)
-    paintSteer(0)
   }, [gameRef, paintSteer])
-
-  // A keyboard or gamepad command always wins immediately over a steering recentre animation
-  useEffect(() => {
-    const onKey = () => {
-      if (steerPointerRef.current === null && recenterRafRef.current) {
-        cancelRecenter()
-        commitSteer(null)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      cancelRecenter()
-    }
-  }, [commitSteer])
 
   useEffect(() => {
     const onReset = () => {
-      cancelRecenter()
-      steerPointerRef.current = null
+      const manual = manualRef.current
+      manual.pointerId = null
+      manual.active = false
+      manual.value = 0
+      overrideRef.current = 0
       paintSteer(0)
       setPedals({ throttle: false, brake: false, handbrake: false, nitro: false })
       setHolds({ left: false, right: false })
@@ -325,13 +397,12 @@ export function TouchControls({ gameRef, touch }: TouchControlsProps) {
     }
   }, [paintSteer, releaseAll])
 
-  // Gyro wins whenever it is enabled and the device has a working sensor; otherwise fall back
-  // to the manual steering mode the player picked (virtual wheel or touch arrows).
-  const gyroActive = gyroRequested && tiltState !== 'off' && tiltState !== 'unsupported'
-  const manualMode: 'wheel' | 'buttons' = touch.steerMode === 'buttons' ? 'buttons' : 'wheel'
-  const mode: 'wheel' | 'buttons' | 'tilt' = gyroActive ? 'tilt' : manualMode
+  /* ---------------- render ---------------- */
+
+  // The circular wheel is the one steering control on screen, manual or gyro-driven.
+  const mode: 'wheel' | 'buttons' = gyroLive || touch.steerMode !== 'buttons' ? 'wheel' : 'buttons'
+  const showGyroEnable = gyroRequested && !gyroLive && (tiltState === 'needs-permission' || tiltState === 'denied')
   const layoutClass = touch.layout === 'mirrored' ? ' touch--mirrored' : ''
-  const steeringInteractive = mode === 'wheel'
 
   return (
     <div
@@ -362,51 +433,51 @@ export function TouchControls({ gameRef, touch }: TouchControlsProps) {
               <ArrowRight aria-hidden="true" strokeWidth={2.2} size={26} />
             </button>
           </div>
-        ) : mode === 'tilt' ? (
-          <div className="touch-tilt">
-            <TiltMeter ref={tiltMeterRef} variant="hud" />
-            {tiltState === 'needs-permission' || tiltState === 'denied' ? (
-              <button
-                type="button"
-                className="touch-tilt__enable"
-                onPointerDown={enableTilt}
-                onClick={enableTilt}
-                onContextMenu={(e) => e.preventDefault()}
-              >
-                {tiltState === 'denied' ? 'ALLOW MOTION ACCESS' : 'ENABLE GYRO'}
-              </button>
-            ) : null}
-            {tiltState === 'denied' ? (
-              <p className="touch-tilt__note">
-                Motion access is blocked. Allow Motion &amp; Orientation in your browser&apos;s site settings, then reload. Or turn off
-                Gyroscope Steering in Settings → Controls to use manual steering.
-              </p>
-            ) : null}
-          </div>
         ) : (
-          <div
-            ref={padRef}
-            className={`touch-wheel${dragging ? ' is-dragging' : ''}`}
-            aria-label="Analog steering — drag left or right"
-            onPointerDown={steeringInteractive ? onSteerDown : undefined}
-            onPointerMove={steeringInteractive ? onSteerMove : undefined}
-            onPointerUp={steeringInteractive ? onSteerUp : undefined}
-            onPointerCancel={steeringInteractive ? onSteerUp : undefined}
-            onLostPointerCapture={steeringInteractive ? onSteerUp : undefined}
-          >
-            <div className="touch-wheel__ring">
-              <div className="touch-wheel__rotor" ref={wheelRef}>
-                <svg viewBox="0 0 120 120" aria-hidden="true">
-                  <circle cx="60" cy="60" r="50" fill="none" stroke="currentColor" strokeWidth="9" />
-                  <circle cx="60" cy="60" r="50" fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="1.5" />
-                  <path d="M16 62 H52 M68 62 H104" stroke="currentColor" strokeWidth="8" strokeLinecap="round" />
-                  <path d="M60 64 V106" stroke="currentColor" strokeWidth="7" strokeLinecap="round" />
-                  <circle cx="60" cy="60" r="17" fill="rgba(10,11,13,0.85)" stroke="currentColor" strokeWidth="4" />
-                  <rect x="58" y="10" width="4" height="12" rx="2" fill="var(--accent-hot, #e10600)" />
-                </svg>
+          <div className="touch__wheel-stack">
+            {showGyroEnable ? (
+              <>
+                <button
+                  type="button"
+                  className="touch-gyro-enable"
+                  onPointerDown={enableTilt}
+                  onClick={enableTilt}
+                  onContextMenu={(e) => e.preventDefault()}
+                >
+                  {tiltState === 'denied' ? 'ALLOW MOTION ACCESS' : 'ENABLE GYRO'}
+                </button>
+                {tiltState === 'denied' ? (
+                  <p className="touch-gyro-note">
+                    Motion access is blocked. Allow Motion &amp; Orientation in your browser&apos;s site settings, then reload. Or turn off
+                    Gyroscope Steering in Settings → Controls to use manual steering.
+                  </p>
+                ) : null}
+              </>
+            ) : null}
+            <div
+              ref={padRef}
+              className={`touch-wheel${dragging ? ' is-dragging' : ''}`}
+              aria-label={gyroLive ? 'Steering wheel — tilt the device or drag left and right to override' : 'Analog steering — drag left or right'}
+              onPointerDown={onSteerDown}
+              onPointerMove={onSteerMove}
+              onPointerUp={onSteerUp}
+              onPointerCancel={onSteerUp}
+              onLostPointerCapture={onSteerUp}
+            >
+              <div className="touch-wheel__ring">
+                <div className="touch-wheel__rotor" ref={wheelRef}>
+                  <svg viewBox="0 0 120 120" aria-hidden="true">
+                    <circle cx="60" cy="60" r="50" fill="none" stroke="currentColor" strokeWidth="9" />
+                    <circle cx="60" cy="60" r="50" fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="1.5" />
+                    <path d="M16 62 H52 M68 62 H104" stroke="currentColor" strokeWidth="8" strokeLinecap="round" />
+                    <path d="M60 64 V106" stroke="currentColor" strokeWidth="7" strokeLinecap="round" />
+                    <circle cx="60" cy="60" r="17" fill="rgba(10,11,13,0.85)" stroke="currentColor" strokeWidth="4" />
+                    <rect x="58" y="10" width="4" height="12" rx="2" fill="var(--accent-hot, #e10600)" />
+                  </svg>
+                </div>
               </div>
+              <span className="touch-wheel__hint">{gyroLive ? 'TILT OR DRAG' : 'DRAG TO STEER'}</span>
             </div>
-            <span className="touch-wheel__hint">DRAG TO STEER</span>
           </div>
         )}
       </div>

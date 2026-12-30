@@ -26,9 +26,10 @@ const PREVENT_DEFAULT = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', '
 const PAD_DEADZONE = 0.08
 
 /**
- * Single low-latency input source for the car. Keyboard, gamepad, touch pedals and
- * analog touch/tilt steering are merged here once per frame, with no smoothing:
- * the simulator receives the raw command immediately and models steering inertia itself.
+ * Single low-latency input source for the car. Keyboard, gamepad, touch pedals and the
+ * analog steering command (touch wheel or armed tilt steering) are merged here once per
+ * frame, with no smoothing: the simulator receives the raw command immediately and models
+ * steering inertia itself.
  */
 export class InputManager {
   private keys = new Set<string>()
@@ -38,7 +39,6 @@ export class InputManager {
   private padPrev: boolean[] = []
   private touch = { left: false, right: false, throttle: false, brake: false, handbrake: false, nitro: false }
   private touchSteer: number | null = null
-  private tiltSteer: number | null = null
   private readonly onAction: (action: DriveAction) => void
 
   constructor(onAction: (action: DriveAction) => void) {
@@ -76,20 +76,15 @@ export class InputManager {
     this.touchSteer = value == null ? null : clamp(value, -1, 1)
   }
 
-  setTiltSteer(value: number | null) {
-    this.tiltSteer = value == null ? null : clamp(value, -1, 1)
-  }
-
   setTouch(key: TouchKey, pressed: boolean) {
     this.touch[key] = pressed
   }
 
   /** Drops every held input so nothing stays latched after pause, blur or a lost pointer. */
-  clear(resetTilt = true) {
+  clear() {
     this.keys.clear()
     this.touch = { left: false, right: false, throttle: false, brake: false, handbrake: false, nitro: false }
     this.touchSteer = null
-    if (resetTilt) this.tiltSteer = null
     this.padPrev = []
     window.dispatchEvent(new Event('apex:input-reset'))
   }
@@ -122,8 +117,8 @@ export class InputManager {
     }
 
     const scaledDigital = clamp(digital * opts.steeringSensitivity, -1, 1)
-    // analog touch/tilt steering takes over whenever it is held; a keyboard/gamepad command blends on top
-    const analog = this.touchSteer ?? this.tiltSteer
+    // The analog wheel/tilt command takes over whenever it is present; a keyboard/gamepad command blends on top
+    const analog = this.touchSteer
     let steer: number
     if (analog != null) steer = Math.abs(digital) > 0.25 ? clamp(analog + scaledDigital, -1, 1) : analog
     else steer = scaledDigital

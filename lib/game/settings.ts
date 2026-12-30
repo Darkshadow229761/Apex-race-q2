@@ -218,7 +218,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   touch: {
     steerMode: 'wheel',
     sensitivity: 1,
-    tiltSensitivity: 1,
+    tiltSensitivity: 0.7,
     layout: 'standard',
     gyroEnabled: true,
   },
@@ -277,8 +277,30 @@ function mergeTouch(raw: Partial<TouchSettings> | null | undefined): TouchSettin
   merged.gyroEnabled = merged.gyroEnabled !== false
   const tilt = merged.tiltSensitivity
   // Builds saved before tilt steering existed have no tilt sensitivity — fall back to default.
-  merged.tiltSensitivity = typeof tilt === 'number' && Number.isFinite(tilt) ? Math.min(2, Math.max(0.5, tilt)) : 1
+  merged.tiltSensitivity =
+    typeof tilt === 'number' && Number.isFinite(tilt) ? Math.min(1.4, Math.max(0.5, tilt)) : DEFAULT_SETTINGS.touch.tiltSensitivity
   return merged
+}
+
+const TILT_TUNING_KEY = 'apex.tilt.tuning.v2'
+
+function migrateTiltTuning(parsed: Partial<GameSettings>): void {
+  try {
+    if (window.localStorage.getItem(TILT_TUNING_KEY)) return
+    const touch = parsed.touch as Partial<TouchSettings> | undefined
+    // The previous build shipped 1.0× as its factory gyro sensitivity, which played far too
+    // twitchy. Move that untouched default onto the calmer 0.7× tune once; explicit other
+    // values the player chose are left alone.
+    if (touch && touch.tiltSensitivity === 1) {
+      parsed.touch = { ...(touch as TouchSettings), tiltSensitivity: DEFAULT_SETTINGS.touch.tiltSensitivity }
+      // Persist immediately: Strict Mode runs the load effect twice, and the marker alone would
+      // make the second pass skip a migration the first pass never wrote back.
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed))
+    }
+    window.localStorage.setItem(TILT_TUNING_KEY, '1')
+  } catch {
+    /* storage unavailable — in-memory defaults still apply */
+  }
 }
 
 export function loadSettings(): GameSettings {
@@ -286,7 +308,9 @@ export function loadSettings(): GameSettings {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY)
     if (!raw) return mergeSettings(null)
-    return mergeSettings(JSON.parse(raw) as Partial<GameSettings>)
+    const parsed = JSON.parse(raw) as Partial<GameSettings>
+    migrateTiltTuning(parsed)
+    return mergeSettings(parsed)
   } catch {
     return mergeSettings(null)
   }

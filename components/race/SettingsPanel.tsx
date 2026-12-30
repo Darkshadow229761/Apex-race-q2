@@ -467,9 +467,9 @@ function describeTilt(snapshot: TiltSnapshot): string {
     case 'waiting':
       return 'SYNCING MOTION SENSOR…'
     case 'calibrating':
-      return 'CALIBRATING — HOLD YOUR RACING GRIP STEADY'
+      return 'CALIBRATING — HOLD THE PHONE IN YOUR RACING GRIP'
     case 'active':
-      return snapshot.gyro ? 'READY · GYRO + TILT FUSION ACTIVE' : 'READY · TILT SENSOR ACTIVE'
+      return 'READY · TILT STEERING ACTIVE'
     case 'unavailable':
       return 'NO SENSOR DATA — CHECK BROWSER MOTION SETTINGS'
     default:
@@ -550,6 +550,10 @@ function TouchControlsSection({ settings, onChange }: PanelProps) {
   }, [gyroOn, releaseSensors])
 
   useEffect(() => {
+    tiltEngine.setSensitivity(t.tiltSensitivity)
+  }, [t.tiltSensitivity])
+
+  useEffect(() => {
     // Returning to the panel with tilt already selected: re-arm the preview when the browser
     // still remembers the permission from earlier in this session.
     if (tiltAtMount.current) void armSensors()
@@ -581,7 +585,7 @@ function TouchControlsSection({ settings, onChange }: PanelProps) {
       <h3 className="settings-group__title">Touch Controls</h3>
       <ToggleRow
         label="Gyroscope Steering"
-        hint="Sensor-fusion gyro steering — on by default on supported phones and tablets. Turn off to use manual steering."
+        hint="Tilt the device to steer — on by default on supported phones and tablets. The wheel stays on screen for manual override. Turn off to use manual steering only."
         checked={gyroOn}
         onChange={(v) => {
           set({ gyroEnabled: v })
@@ -637,10 +641,10 @@ function TouchControlsSection({ settings, onChange }: PanelProps) {
         <>
           <SliderRow
             label="Gyroscope Sensitivity"
-            hint="Higher values need less tilt to reach full lock"
+            hint="Lower is calmer — higher reaches full lock with less tilt"
             value={t.tiltSensitivity}
             min={0.5}
-            max={2}
+            max={1.4}
             step={0.05}
             onChange={(v) => set({ tiltSensitivity: v })}
             format={(v) => `${v.toFixed(2)}×`}

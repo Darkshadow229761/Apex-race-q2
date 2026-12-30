@@ -1,41 +1,55 @@
 /**
- * Motion-based steering for phones and tablets.
+ * Tilt steering for phones and tablets.
  *
- * The steering angle is derived from the gravity vector expressed in the *current screen
- * frame*, so "tilt right = steer right" holds identically in portrait, both landscape
- * directions and upside-down, and can never invert when the device rotates.
+ * The steering angle comes from the gravity vector expressed in the *current screen frame*,
+ * so "tilt right = steer right" holds in portrait, both landscape directions and upside-down,
+ * and can never invert when the device rotates. Gravity is an absolute reference: it does not
+ * drift, so holding the device still holds a steady steering angle, and returning it to level
+ * straightens the wheels again with no drift-correction state to go stale.
  *
  * Pipeline:
- *   deviceorientation (beta/gamma → gravity → roll) ──► One Euro filter ─┐
- *                                                                         ├─► complementary fusion ─► curve → slew-limited steer
- *   devicemotion (rotationRate.alpha → gyro rate) ───────────────────────┘
+ *   deviceorientation (beta/gamma → gravity → roll in screen frame)
+ *     → One Euro filter (jitter rejection at rest, low lag while tilting)
+ *     → auto-zero neutral captured by a short hold at start / recalibration / rotation
+ *     → dead zone → progressive response curve scaled by sensitivity
+ *     → slew-limited output smoothing (once per animation frame)
  *
- * The gyroscope carries fast rotations between (or in place of) slow orientation events, and
- * is only trusted once its sign has been confirmed against the gravity signal. A short
- * auto-zero hold at start-up, on recalibration and on screen rotation captures the player's
- * natural grip as neutral. A tiny bias trim inside the steering dead zone absorbs sensor
- * drift without ever erasing an intentional input.
+ * Platform orientation streams are already gyroscope-stabilised by the OS, so raw gyro rates
+ * are intentionally not integrated on top — doing so double-counts fast movement and was the
+ * source of the old overshoot and shakiness.
  */
 
 const DEG = Math.PI / 180
-const STORAGE_KEY = 'apex.tilt.v1'
 
-/** Tilt needed for full lock at 1.0× sensitivity. */
-export const TILT_FULL_LOCK_DEG = 22
-/** Tilt inside this dead zone is centre. */
-const DEADZONE_DEG = 1.5
-/** Length of the auto-zero hold that averages the resting grip pose. */
-const CALIBRATION_MS = 420
-/** Bias trim only acts inside the dead zone so a held corner is never straightened out. */
-const REST_BAND_DEG = 2.2
-const REST_TRIM_DEG_S = 0.9
-const GRAVITY_STALE_MS = 600
-const MOTION_STALE_MS = 220
-const GYRO_LIMIT_DEG_S = 720
-const OUT_TAU_S = 0.04
-const OUT_MAX_SLEW = 10
-const MIN_SENSITIVITY = 0.4
-const MAX_SENSITIVITY = 2.5
+/** Tilt that reaches full lock at the factory sensitivity (tiltSensitivity = 0.7). */
+export const TILT_FULL_LOCK_DEG = 40
+/** Factory sensitivity multiplier; the slider scales around this point. */
+export const TILT_DEFAULT_SENSITIVITY = 0.7
+/** Tilt inside this dead zone reads as centre. */
+export const TILT_DEADZONE_DEG = 4
+export const MIN_TILT_SENSITIVITY = 0.4
+export const MAX_TILT_SENSITIVITY = 1.5
+
+/** One Euro filter tuning for the roll signal (degrees). */
+const ROLL_MIN_CUTOFF_HZ = 1.1
+const ROLL_SPEED_COEFFICIENT = 0.45
+const ROLL_RATE_CUTOFF_HZ = 1.0
+
+/** Auto-zero hold length. */
+const CALIBRATION_MS = 360
+const CALIBRATION_MIN_SAMPLES = 5
+const CALIBRATION_MAX_WAIT_MS = 1400
+
+/** Output low-pass and slew limit (full scale per second). */
+const OUTPUT_TAU_S = 0.055
+const OUTPUT_MAX_SLEW = 5
+const OUTPUT_EPSILON = 1e-4
+
+/** Sensor liveness windows. */
+const SENSOR_START_TIMEOUT_MS = 1600
+const SENSOR_STALE_MS = 1600
+/** A pause longer than this means the grip may have changed, so neutral is re-captured. */
+const RESUME_RECALIBRATE_MS = 8000
 
 export type TiltPermission = 'unknown' | 'granted' | 'denied' | 'unsupported'
 export type TiltSensorState = 'idle' | 'waiting' | 'calibrating' | 'active' | 'unavailable'
@@ -43,22 +57,25 @@ export type TiltSensorState = 'idle' | 'waiting' | 'calibrating' | 'active' | 'u
 export interface TiltSnapshot {
   state: TiltSensorState
   permission: TiltPermission
-  /** Fused roll relative to the calibrated neutral, in degrees; positive = right side of the screen is down. */
+  /** Roll relative to the calibrated neutral, in degrees; positive = right side of the screen is down. */
   tiltDeg: number
   /** Steering command in the vehicle convention: -1..1, positive steers left. */
   steer: number
   /** Roll (degrees, right-positive) treated as straight ahead. */
   neutralDeg: number
-  /** True while the gyroscope is contributing to the fused angle. */
-  gyro: boolean
   /** Tilt in degrees that reaches full lock at the current sensitivity. */
   fullLockDeg: number
   /** 0..1 progress of the auto-zero hold. */
   calibration: number
 }
 
-function clamp(v: number, min: number, max: number) {
-  return Math.min(max, Math.max(min, v))
+export function clampTiltSensitivity(value: number): number {
+  return Math.min(MAX_TILT_SENSITIVITY, Math.max(MIN_TILT_SENSITIVITY, Number.isFinite(value) ? value : TILT_DEFAULT_SENSITIVITY))
+}
+
+/** Tilt needed for full lock at the given sensitivity; 40° at the factory 0.7×. */
+export function fullLockDegFor(sensitivity: number): number {
+  return TILT_FULL_LOCK_DEG / (clampTiltSensitivity(sensitivity) / TILT_DEFAULT_SENSITIVITY)
 }
 
 /* ------------------------------------------------------------------ */
@@ -75,10 +92,7 @@ type WindowSensors = {
 }
 
 export function tiltSupported(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    (typeof window.DeviceOrientationEvent !== 'undefined' || typeof window.DeviceMotionEvent !== 'undefined')
-  )
+  return typeof window !== 'undefined' && typeof window.DeviceOrientationEvent !== 'undefined'
 }
 
 /** iOS 13+ gates motion sensors behind an explicit, gesture-bound permission request. */
@@ -88,30 +102,42 @@ export function tiltNeedsPermission(): boolean {
   return typeof gate?.requestPermission === 'function'
 }
 
+let permissionGranted = false
+let pendingPermission: Promise<TiltPermission> | null = null
+
 /**
  * Requests motion sensor access. MUST be called synchronously from a user gesture
  * (tap/click) — iOS rejects calls that happen after an await or a state update.
+ * Concurrent callers share one in-flight request so a second call made outside the
+ * gesture can never reject a prompt that is already showing.
  */
-export async function requestTiltPermission(): Promise<TiltPermission> {
-  if (typeof window === 'undefined') return 'unsupported'
+export function requestTiltPermission(): Promise<TiltPermission> {
+  if (typeof window === 'undefined') return Promise.resolve('unsupported')
   const win = window as unknown as WindowSensors
   const orientation = win.DeviceOrientationEvent
   const motion = win.DeviceMotionEvent
-  if (!orientation && !motion) return 'unsupported'
-  try {
-    // Both prompts are kicked off inside the same gesture: iOS drops the second request
-    // when it is only issued after awaiting the first.
-    const orientationReq =
-      typeof orientation?.requestPermission === 'function' ? orientation.requestPermission() : Promise.resolve('granted')
-    const motionReq = typeof motion?.requestPermission === 'function' ? motion.requestPermission() : Promise.resolve('granted')
-    const [orientationResult] = await Promise.all([
-      orientationReq.catch(() => 'denied'),
-      motionReq.catch(() => 'denied'),
-    ])
-    return orientationResult === 'granted' ? 'granted' : 'denied'
-  } catch {
-    return 'denied'
-  }
+  if (!orientation) return Promise.resolve('unsupported')
+  if (permissionGranted) return Promise.resolve('granted')
+  if (pendingPermission) return pendingPermission
+
+  // Both prompts are kicked off synchronously inside the same gesture: iOS drops the second
+  // request when it is only issued after awaiting the first.
+  const orientationReq =
+    typeof orientation.requestPermission === 'function' ? orientation.requestPermission() : Promise.resolve('granted')
+  const motionReq = typeof motion?.requestPermission === 'function' ? motion.requestPermission() : Promise.resolve('granted')
+  pendingPermission = Promise.all([orientationReq.catch(() => 'denied'), motionReq.catch(() => 'denied')])
+    .then(([orientationResult]): TiltPermission => {
+      if (orientationResult === 'granted') {
+        permissionGranted = true
+        return 'granted'
+      }
+      return 'denied'
+    })
+    .catch((): TiltPermission => 'denied')
+    .finally(() => {
+      pendingPermission = null
+    })
+  return pendingPermission
 }
 
 /* ------------------------------------------------------------------ */
@@ -169,7 +195,27 @@ export function tiltRollFromOrientation(betaDeg: number, gammaDeg: number, angle
 }
 
 /* ------------------------------------------------------------------ */
-/* Filters                                                             */
+/* Steering response                                                   */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Maps a tilt angle (degrees from neutral, right-positive) to a steering command in the
+ * vehicle convention (-1..1, positive = left). Smooth and continuous at the dead zone edge,
+ * gentle around centre and progressively stronger toward full lock.
+ */
+export function steerFromTilt(tiltDeg: number, sensitivity: number = TILT_DEFAULT_SENSITIVITY): number {
+  const magnitude = Math.abs(tiltDeg)
+  if (magnitude <= TILT_DEADZONE_DEG) return 0
+  const fullLock = Math.max(TILT_DEADZONE_DEG + 6, fullLockDegFor(sensitivity))
+  const u = Math.min(1, (magnitude - TILT_DEADZONE_DEG) / (fullLock - TILT_DEADZONE_DEG))
+  // Progressive rack: fine control around centre, full authority at the stop.
+  const shaped = u * (0.6 + 0.4 * u)
+  // The vehicle treats positive steer as a left turn; right tilt must steer right.
+  return -Math.sign(tiltDeg) * shaped
+}
+
+/* ------------------------------------------------------------------ */
+/* Signal processing                                                   */
 /* ------------------------------------------------------------------ */
 
 function smoothingAlpha(cutoffHz: number, dt: number) {
@@ -193,11 +239,16 @@ class OneEuroFilter {
   private value = new LowPass()
   private rate = new LowPass()
   private prev: number | null = null
-  constructor(
-    private minCutoffHz: number,
-    private speedCoefficient: number,
-    private rateCutoffHz = 1.4,
-  ) {}
+  private minCutoffHz: number
+  private speedCoefficient: number
+  private rateCutoffHz: number
+
+  constructor(minCutoffHz: number, speedCoefficient: number, rateCutoffHz: number) {
+    this.minCutoffHz = minCutoffHz
+    this.speedCoefficient = speedCoefficient
+    this.rateCutoffHz = rateCutoffHz
+  }
+
   next(x: number, dt: number) {
     const step = Math.max(0.001, dt)
     const dx = this.prev == null ? 0 : (x - this.prev) / step
@@ -206,6 +257,7 @@ class OneEuroFilter {
     const cutoff = this.minCutoffHz + this.speedCoefficient * Math.abs(rate)
     return this.value.next(x, smoothingAlpha(cutoff, step))
   }
+
   reset() {
     this.value.reset()
     this.rate.reset()
@@ -213,44 +265,87 @@ class OneEuroFilter {
   }
 }
 
+/**
+ * Pure numerical core of tilt steering: filters the roll stream and shapes the smoothed
+ * steering output. Kept free of DOM dependencies so the behaviour can be exercised in tests.
+ */
+export class TiltSteeringCore {
+  private rollFilter = new OneEuroFilter(ROLL_MIN_CUTOFF_HZ, ROLL_SPEED_COEFFICIENT, ROLL_RATE_CUTOFF_HZ)
+  private rollValue: number | null = null
+  private steerValue = 0
+  sensitivity = TILT_DEFAULT_SENSITIVITY
+
+  /** Latest filtered roll in degrees (null until the first sample). */
+  get filteredRoll(): number | null {
+    return this.rollValue
+  }
+
+  get output(): number {
+    return this.steerValue
+  }
+
+  reset() {
+    this.rollFilter.reset()
+    this.rollValue = null
+    this.steerValue = 0
+  }
+
+  resetOutput() {
+    this.steerValue = 0
+  }
+
+  /** Feed a raw gravity roll sample (degrees); dt is the time since the previous sample. */
+  pushRoll(rollDeg: number, dt: number) {
+    this.rollValue = this.rollFilter.next(rollDeg, dt)
+  }
+
+  /**
+   * Advances the output smoothing by one animation frame. `tiltDeg` is the filtered roll
+   * relative to neutral (null while calibrating or without sensor data → target centre).
+   */
+  step(tiltDeg: number | null, dt: number): number {
+    const target = tiltDeg == null ? 0 : steerFromTilt(tiltDeg, this.sensitivity)
+    const alpha = 1 - Math.exp(-dt / OUTPUT_TAU_S)
+    const maxStep = OUTPUT_MAX_SLEW * dt
+    const next = this.steerValue + Math.min(maxStep, Math.max(-maxStep, (target - this.steerValue) * alpha))
+    this.steerValue = Math.min(1, Math.max(-1, next))
+    if (Math.abs(this.steerValue) < OUTPUT_EPSILON) this.steerValue = 0
+    return this.steerValue
+  }
+}
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b)
+  return sorted[Math.floor(sorted.length / 2)]
+}
+
 /* ------------------------------------------------------------------ */
 /* Engine                                                              */
 /* ------------------------------------------------------------------ */
 
-class TiltEngine {
+export class TiltEngine {
   private started = false
   private startedAt = 0
-  private frameAt = 0
+  private lastFrameAt = 0
   private raf = 0
   private listeners = new Set<(snapshot: TiltSnapshot) => void>()
+  private stoppedAt = -Infinity
 
-  private sensitivity = 1
+  private sensitivity = TILT_DEFAULT_SENSITIVITY
   private permission: TiltPermission = 'unknown'
   private angle = 0
 
-  // sensor fusion
-  private gravityFilter = new OneEuroFilter(0.9, 0.075, 1.4)
-  private roll: number | null = null
-  private rawGravityRoll: number | null = null
+  private core = new TiltSteeringCore()
+  private hasSample = false
+  private lastSampleAt = 0
   private lastOrientationAt = 0
-  private lastMotionAt = 0
-  private gyroRawRight = 0
-  private gyroRate = 0
-  private gyroSign = 1
-  private gyroTrusted = false
-  private gyroEvidence = 0
-  private gyroEvidenceCount = 0
 
-  // calibration
   private neutral = 0
+  private calibrated = false
+  private calibratedAngle = 0
   private calibrating = false
   private calibrationStartedAt = 0
-  private calibrationSum = 0
-  private calibrationCount = 0
-  private restTime = 0
-
-  // output
-  private steer = 0
+  private calibrationSamples: number[] = []
 
   /* ---------------- lifecycle ---------------- */
 
@@ -259,13 +354,17 @@ class TiltEngine {
     const now = performance.now()
     this.started = true
     this.startedAt = now
-    this.frameAt = now
+    this.lastFrameAt = now
     this.angle = screenAngle()
-    this.resetFusion()
-    this.readStoredNeutral()
-    this.beginCalibration(now)
+    this.core.reset()
+    this.hasSample = false
+    this.lastSampleAt = 0
+    this.lastOrientationAt = 0
+
+    const gripIsStale = !this.calibrated || this.calibratedAngle !== this.angle || now - this.stoppedAt > RESUME_RECALIBRATE_MS
+    if (gripIsStale) this.beginCalibration(now)
+
     window.addEventListener('deviceorientation', this.onOrientation)
-    window.addEventListener('devicemotion', this.onMotion)
     window.addEventListener('orientationchange', this.onLayoutChange)
     screen.orientation?.addEventListener?.('change', this.onLayoutChange)
     document.addEventListener('visibilitychange', this.onVisibility)
@@ -278,17 +377,19 @@ class TiltEngine {
     cancelAnimationFrame(this.raf)
     this.raf = 0
     window.removeEventListener('deviceorientation', this.onOrientation)
-    window.removeEventListener('devicemotion', this.onMotion)
     window.removeEventListener('orientationchange', this.onLayoutChange)
     screen.orientation?.removeEventListener?.('change', this.onLayoutChange)
     document.removeEventListener('visibilitychange', this.onVisibility)
-    this.roll = null
+    this.core.reset()
+    this.hasSample = false
     this.calibrating = false
-    this.steer = 0
+    this.calibrationSamples = []
+    this.stoppedAt = performance.now()
   }
 
   setSensitivity(value: number) {
-    this.sensitivity = clamp(Number.isFinite(value) ? value : 1, MIN_SENSITIVITY, MAX_SENSITIVITY)
+    this.sensitivity = clampTiltSensitivity(value)
+    this.core.sensitivity = this.sensitivity
   }
 
   /** Records the outcome of a permission request so snapshots can report it. */
@@ -298,8 +399,17 @@ class TiltEngine {
 
   /** Re-zeroes straight-ahead to the pose the device is being held in right now. */
   recalibrate() {
-    if (!this.started) return
+    if (!this.started) {
+      this.calibrated = false
+      return
+    }
     this.beginCalibration(performance.now())
+  }
+
+  /** Forces the next active session to capture a fresh neutral (used when a new race starts). */
+  invalidateCalibration() {
+    this.calibrated = false
+    if (this.started) this.beginCalibration(performance.now())
   }
 
   subscribe(listener: (snapshot: TiltSnapshot) => void) {
@@ -312,72 +422,52 @@ class TiltEngine {
   getSnapshot(now = performance.now()): TiltSnapshot {
     let state: TiltSensorState = 'idle'
     if (this.started) {
-      if (this.roll == null) state = now - this.startedAt > 1500 ? 'unavailable' : 'waiting'
+      if (!this.hasSample) state = now - this.startedAt > SENSOR_START_TIMEOUT_MS ? 'unavailable' : 'waiting'
+      else if (now - this.lastSampleAt > SENSOR_STALE_MS) state = 'unavailable'
       else if (this.calibrating) state = 'calibrating'
       else state = 'active'
     }
+    const filtered = this.core.filteredRoll
     return {
       state,
       permission: this.permission,
-      tiltDeg: this.roll == null ? 0 : this.roll - this.neutral,
-      steer: this.steer,
+      tiltDeg: filtered == null ? 0 : filtered - this.neutral,
+      steer: this.core.output,
       neutralDeg: this.neutral,
-      gyro: this.gyroTrusted && this.hasFreshGyro(now),
-      fullLockDeg: TILT_FULL_LOCK_DEG / this.sensitivity,
+      fullLockDeg: fullLockDegFor(this.sensitivity),
       calibration: this.calibrating
-        ? clamp((now - this.calibrationStartedAt) / CALIBRATION_MS, 0, 1)
+        ? Math.min(1, (now - this.calibrationStartedAt) / CALIBRATION_MS)
         : 1,
     }
   }
 
   /* ---------------- calibration ---------------- */
 
-  private readStoredNeutral() {
-    try {
-      const raw = window.localStorage.getItem(STORAGE_KEY)
-      if (!raw) return
-      const parsed = JSON.parse(raw) as { neutral?: unknown }
-      if (typeof parsed.neutral === 'number' && Number.isFinite(parsed.neutral) && Math.abs(parsed.neutral) <= 90) {
-        this.neutral = parsed.neutral
-      }
-    } catch {
-      /* storage unavailable — neutral stays at its last known value */
-    }
-  }
-
-  private saveNeutral() {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ neutral: this.neutral }))
-    } catch {
-      /* storage unavailable — calibration still applies for this session */
-    }
-  }
-
   private beginCalibration(now: number) {
     this.calibrating = true
     this.calibrationStartedAt = now
-    this.calibrationSum = 0
-    this.calibrationCount = 0
-    this.restTime = 0
+    this.calibrationSamples = []
   }
 
-  private resetFusion() {
-    this.gravityFilter.reset()
-    this.roll = null
-    this.rawGravityRoll = null
-    this.lastOrientationAt = 0
-    this.lastMotionAt = 0
-    this.gyroRawRight = 0
-    this.gyroRate = 0
-    this.gyroSign = 1
-    this.gyroTrusted = false
-    this.gyroEvidence = 0
-    this.gyroEvidenceCount = 0
-    this.restTime = 0
-    this.steer = 0
+  private finishCalibration() {
+    if (this.calibrationSamples.length === 0) return
+    this.neutral = median(this.calibrationSamples)
+    this.calibrated = true
+    this.calibratedAngle = this.angle
+    this.calibrating = false
+    this.calibrationSamples = []
   }
 
   /* ---------------- sensor handlers ---------------- */
+
+  private resetStream(now: number) {
+    this.calibrated = false
+    this.core.reset()
+    this.hasSample = false
+    this.lastSampleAt = 0
+    this.lastOrientationAt = 0
+    this.beginCalibration(now)
+  }
 
   private onOrientation = (ev: DeviceOrientationEvent) => {
     if (!this.started) return
@@ -390,75 +480,24 @@ class TiltEngine {
     if (angle !== this.angle) {
       // The screen rotated under us: the roll axis moved, so restart from the new frame.
       this.angle = angle
-      this.gravityFilter.reset()
-      this.roll = null
-      this.rawGravityRoll = null
-      this.beginCalibration(now)
+      this.calibrated = false
+      this.resetStream(now)
     }
 
-    const gravityRoll = tiltRollFromOrientation(beta, gamma, angle)
-    if (Number.isNaN(gravityRoll)) {
-      this.rawGravityRoll = null
-      return
-    }
+    const rawRoll = tiltRollFromOrientation(beta, gamma, angle)
+    if (Number.isNaN(rawRoll)) return
     this.permission = 'granted'
 
-    const dt = this.lastOrientationAt ? clamp((now - this.lastOrientationAt) / 1000, 0.004, 0.1) : 1 / 60
+    const dt = this.lastOrientationAt ? Math.min(0.1, Math.max(0.004, (now - this.lastOrientationAt) / 1000)) : 1 / 60
     this.lastOrientationAt = now
-    const smoothed = this.gravityFilter.next(gravityRoll, dt)
+    this.lastSampleAt = now
+    this.hasSample = true
 
-    if (this.roll == null) {
-      this.roll = smoothed
-    } else if (this.gyroTrusted && this.hasFreshGyro(now)) {
-      // Complementary filter: the gyroscope carries fast motion, gravity removes its drift.
-      const k = 1 - Math.exp(-dt / 0.16)
-      this.roll += (smoothed - this.roll) * k
-    } else {
-      this.roll = smoothed
+    this.core.pushRoll(rawRoll, dt)
+    if (this.calibrating) {
+      this.calibrationSamples.push(rawRoll)
+      if (this.calibrationSamples.length > 240) this.calibrationSamples.shift()
     }
-
-    this.verifyGyroSign(gravityRoll, dt, now)
-    this.rawGravityRoll = gravityRoll
-  }
-
-  /**
-   * Confirms that the gyroscope turns the same way as the gravity measurement before its
-   * rate is allowed to drive the fused angle — a platform with an inverted gyro axis must
-   * never be able to steer the car the wrong way.
-   */
-  private verifyGyroSign(gravityRoll: number, dt: number, now: number) {
-    if (this.gyroTrusted || this.rawGravityRoll == null || !this.hasFreshGyro(now)) return
-    const gravityRate = (gravityRoll - this.rawGravityRoll) / dt
-    if (Math.abs(this.gyroRawRight) < 25 || Math.abs(gravityRate) < 18) return
-    const product = gravityRate * this.gyroRawRight
-    this.gyroEvidence += (product - this.gyroEvidence) * 0.12
-    this.gyroEvidenceCount++
-    if (this.gyroEvidenceCount < 6) return
-    if (this.gyroEvidence < -900) {
-      this.gyroSign *= -1
-      this.gyroRate = 0
-      this.gyroTrusted = true
-    } else if (this.gyroEvidence > 900) {
-      this.gyroTrusted = true
-    }
-    this.gyroEvidence = 0
-    this.gyroEvidenceCount = 0
-  }
-
-  private onMotion = (ev: DeviceMotionEvent) => {
-    if (!this.started) return
-    const alpha = ev.rotationRate?.alpha
-    if (alpha == null || Number.isNaN(alpha)) return
-    const now = performance.now()
-    const dt = this.lastMotionAt ? clamp((now - this.lastMotionAt) / 1000, 0.002, 0.05) : 0
-    this.lastMotionAt = now
-    // +Z points out of the screen, so a clockwise roll (right side down) reports negative alpha.
-    this.gyroRawRight = clamp(-alpha, -GYRO_LIMIT_DEG_S, GYRO_LIMIT_DEG_S)
-    if (!dt || !this.gyroTrusted || this.roll == null) return
-    if (this.lastOrientationAt === 0 || now - this.lastOrientationAt > GRAVITY_STALE_MS) return
-    const smooth = 1 - Math.exp(-dt / 0.016)
-    this.gyroRate += (this.gyroRawRight * this.gyroSign - this.gyroRate) * smooth
-    this.roll += this.gyroRate * dt
   }
 
   private onLayoutChange = () => {
@@ -466,80 +505,35 @@ class TiltEngine {
     const angle = screenAngle()
     if (angle === this.angle) return
     this.angle = angle
-    this.gravityFilter.reset()
-    this.roll = null
-    this.rawGravityRoll = null
-    this.gyroRate = 0
-    this.beginCalibration(performance.now())
+    this.calibrated = false
+    this.resetStream(performance.now())
   }
 
   private onVisibility = () => {
-    if (!this.started || !document.hidden) return
-    // Sensor streams pause while hidden; start clean when the page returns.
-    this.roll = null
-    this.rawGravityRoll = null
-    this.gyroRate = 0
-    this.lastOrientationAt = 0
-    this.lastMotionAt = 0
-    this.beginCalibration(performance.now())
+    if (!this.started || document.hidden) return
+    // Returning from the background: sensor streams restart and the grip may have moved.
+    this.resetStream(performance.now())
   }
 
-  private hasFreshGyro(now: number) {
-    return this.lastMotionAt > 0 && now - this.lastMotionAt < MOTION_STALE_MS
-  }
-
-  /* ---------------- steering output ---------------- */
-
-  private steerFor(tiltDeg: number): number {
-    const magnitude = Math.abs(tiltDeg)
-    if (magnitude <= DEADZONE_DEG) return 0
-    const fullLock = Math.max(DEADZONE_DEG + 2, TILT_FULL_LOCK_DEG / this.sensitivity)
-    const u = clamp((magnitude - DEADZONE_DEG) / (fullLock - DEADZONE_DEG), 0, 1)
-    // Progressive rack: fine control around centre, full authority at lock.
-    const shaped = u * (0.68 + 0.32 * u)
-    const steerRight = Math.sign(tiltDeg) * shaped
-    // The vehicle treats positive steer as a left turn.
-    return -steerRight
-  }
+  /* ---------------- frame loop ---------------- */
 
   private frame = (now: number) => {
     if (!this.started) return
     this.raf = requestAnimationFrame(this.frame)
-    const dt = clamp((now - this.frameAt) / 1000, 0.001, 0.05)
-    this.frameAt = now
+    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameAt) / 1000))
+    this.lastFrameAt = now
 
-    if (this.calibrating && this.roll != null) {
-      this.calibrationSum += this.roll
-      this.calibrationCount++
+    if (this.calibrating) {
       const elapsed = now - this.calibrationStartedAt
-      if ((elapsed >= CALIBRATION_MS && this.calibrationCount >= 4) || (elapsed >= 1500 && this.calibrationCount > 0)) {
-        this.neutral = this.calibrationSum / this.calibrationCount
-        this.calibrating = false
-        this.restTime = 0
-        this.saveNeutral()
+      const enoughSamples = this.calibrationSamples.length >= CALIBRATION_MIN_SAMPLES
+      if ((elapsed >= CALIBRATION_MS && enoughSamples) || (elapsed >= CALIBRATION_MAX_WAIT_MS && this.calibrationSamples.length > 0)) {
+        this.finishCalibration()
       }
     }
 
-    // Absorbs slow sensor bias while the device rests inside the dead zone; never touches a
-    // deliberate steering tilt because it only runs within rest-band of neutral.
-    if (!this.calibrating && this.roll != null && Math.abs(this.gyroRate) < 6) {
-      const delta = this.roll - this.neutral
-      if (Math.abs(delta) < REST_BAND_DEG) {
-        this.restTime += dt
-        if (this.restTime > 0.4) {
-          this.neutral += clamp(delta * dt * 0.8, -REST_TRIM_DEG_S * dt, REST_TRIM_DEG_S * dt)
-        }
-      } else {
-        this.restTime = 0
-      }
-    } else {
-      this.restTime = 0
-    }
-
-    const target = this.calibrating || this.roll == null ? 0 : this.steerFor(this.roll - this.neutral)
-    const alpha = 1 - Math.exp(-dt / OUT_TAU_S)
-    const maxStep = OUT_MAX_SLEW * dt
-    this.steer = clamp(this.steer + clamp((target - this.steer) * alpha, -maxStep, maxStep), -1, 1)
+    const filtered = this.core.filteredRoll
+    const tilt = !this.calibrating && this.calibrated && this.hasSample && filtered != null ? filtered - this.neutral : null
+    this.core.step(tilt, dt)
 
     if (this.listeners.size > 0) {
       const snapshot = this.getSnapshot(now)
@@ -548,5 +542,5 @@ class TiltEngine {
   }
 }
 
-/** App-wide singleton: one sensor session shared by the HUD controls and the settings preview. */
+/** App-wide singleton: one sensor session shared by the in-race controls and the settings preview. */
 export const tiltEngine = new TiltEngine()
