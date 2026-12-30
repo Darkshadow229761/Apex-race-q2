@@ -37,6 +37,10 @@ export interface Telemetry {
   redline: number
   throttle: number
   brake: number
+  /** Nitro reserve, 0..1. */
+  nitro: number
+  /** True while the nitro boost is firing. */
+  nitroActive: boolean
   steerInput: number
   handbrake: number
   lap: number

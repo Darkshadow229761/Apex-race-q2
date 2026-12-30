@@ -101,8 +101,14 @@ function loadSetup(): RaceSetup {
       carId: car.id,
       paintId: getPaint(car, s.paintId).id,
       trackId: getTrack(s.trackId).id,
-      weather: s.weather === 'overcast' || s.weather === 'mist' || s.weather === 'clear' ? s.weather : base.weather,
-      timeOfDay: s.timeOfDay === 'dawn' || s.timeOfDay === 'day' || s.timeOfDay === 'dusk' || s.timeOfDay === 'golden' ? s.timeOfDay : base.timeOfDay,
+      weather:
+        s.weather === 'overcast' || s.weather === 'mist' || s.weather === 'clear' || s.weather === 'rain' || s.weather === 'rainy-sunset'
+          ? s.weather
+          : base.weather,
+      timeOfDay:
+        s.timeOfDay === 'dawn' || s.timeOfDay === 'day' || s.timeOfDay === 'dusk' || s.timeOfDay === 'golden' || s.timeOfDay === 'sunset'
+          ? s.timeOfDay
+          : base.timeOfDay,
       camera: s.camera ?? 'CHASE',
       gridPosition: isGridPosition(s.gridPosition) ? s.gridPosition : base.gridPosition,
       assists: { ...DEFAULT_ASSISTS, ...(s.assists ?? {}) },
@@ -541,7 +547,7 @@ export function RaceExperience() {
     }
     gameRef.current?.setPaused(next)
     if (next) {
-      ;(['left', 'right', 'throttle', 'brake', 'handbrake'] as const).forEach((k) => gameRef.current?.setTouch(k, false))
+      ;(['left', 'right', 'throttle', 'brake', 'handbrake', 'nitro'] as const).forEach((k) => gameRef.current?.setTouch(k, false))
     }
   }, [])
 

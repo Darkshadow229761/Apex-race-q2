@@ -9,6 +9,7 @@ export interface VehicleInput {
   brake: number
   steer: number
   handbrake: number
+  nitro: number
 }
 
 export interface VehicleTuning {
@@ -57,9 +58,16 @@ export class Vehicle {
     reverseMax: 11,
   }
 
-  input: VehicleInput = { throttle: 0, brake: 0, steer: 0, handbrake: 0 }
+  input: VehicleInput = { throttle: 0, brake: 0, steer: 0, handbrake: 0, nitro: 0 }
   prevThrottle = 0
   prevBrake = 0
+
+  /** Nitro reserve 0..1, drained while boosting and slowly regenerated otherwise. */
+  nitro = 1
+  nitroActive = false
+  /** Smoothed 0..1 boost envelope, used for thrust, camera and exhaust effects. */
+  boost = 0
+  private nitroDelay = 0
 
   pos = new THREE.Vector3()
   yaw = 0
@@ -157,7 +165,11 @@ export class Vehicle {
     this.gear = 1
     this.manualGear = 1
     this.rpm = 1200
-    this.input = { throttle: 0, brake: 0, steer: 0, handbrake: 0 }
+    this.nitro = 1
+    this.nitroActive = false
+    this.boost = 0
+    this.nitroDelay = 0
+    this.input = { throttle: 0, brake: 0, steer: 0, handbrake: 0, nitro: 0 }
     this.prevThrottle = 0
     this.prevBrake = 0
     this.hint = -1
@@ -213,7 +225,7 @@ export class Vehicle {
   /** Grip-limited lateral acceleration (m/s²) available on the current surface. */
   lateralLimit(surfaceGrip: number) {
     const vRatio = clamp(Math.abs(this.vLong) / this.tuning.maxSpeed, 0, 1)
-    const downforce = 1 + 0.32 * vRatio * vRatio
+    const downforce = 1 + 0.32 * vRatio * vRatio + 0.08 * this.boost
     return 1.52 * 9.81 * this.tuning.gripScale * surfaceGrip * downforce
   }
 
@@ -227,6 +239,20 @@ export class Vehicle {
     const steerIn = clamp(inp.steer, -1, 1)
     const handbrake = clamp(inp.handbrake, 0, 1)
     this.handbrakeAmt = handbrake
+
+    // --- nitro boost -------------------------------------------------------
+    // Only fires under throttle on a moving car; drains ~4s of full tank, refills after a short delay.
+    const nitroHeld = inp.nitro > 0.5
+    this.nitroActive = !frozen && nitroHeld && throttle > 0.05 && !this.finished && this.nitro > 0.005
+    if (this.nitroActive) {
+      this.nitro = Math.max(0, this.nitro - dt * 0.24)
+      this.nitroDelay = 1.1
+    } else if (this.nitroDelay > 0) {
+      this.nitroDelay = Math.max(0, this.nitroDelay - dt)
+    } else {
+      this.nitro = Math.min(1, this.nitro + dt * 0.085)
+    }
+    this.boost = lerp(this.boost, this.nitroActive ? 1 : 0, 1 - Math.exp(-dt * (this.nitroActive ? 7 : 3.4)))
 
     if (assists.tractionControl) {
       // cut torque when the rear is already sliding under power
@@ -317,6 +343,12 @@ export class Vehicle {
           (0.55 + 0.45 * surfaceGrip)
       }
     }
+    if (this.boost > 0.001 && vLong0 > 0.5) {
+      // Smooth boost thrust tapering toward a raised ceiling — powerful, but the chassis still grips and steers as normal.
+      const boostCeiling = this.tuning.maxSpeed * 1.16
+      const boostCurve = Math.max(0, 1 - clamp(vLong0 / boostCeiling, 0, 1) ** 2.2)
+      aLong += this.tuning.engineAccel * 0.95 * this.boost * boostCurve * (0.6 + 0.4 * surfaceGrip)
+    }
     if (brake > 0.001) {
       const brakeForce = assists.abs ? 25 : brake > 0.86 ? 20.5 : 23.5
       if (vLong0 > 0.4) {
@@ -336,8 +368,9 @@ export class Vehicle {
     } else if (surface.type === 'kerb' || surface.type === 'edge') {
       aLong -= 0.35 * clamp(vLong0 / 5, -1, 1)
     }
-    if (Math.abs(vLong0) > this.tuning.maxSpeed * 1.03) {
-      aLong -= Math.sign(vLong0) * 12 * (Math.abs(vLong0) - this.tuning.maxSpeed * 1.03)
+    const effMax = this.tuning.maxSpeed * (1 + 0.13 * this.boost)
+    if (Math.abs(vLong0) > effMax * 1.03) {
+      aLong -= Math.sign(vLong0) * 12 * (Math.abs(vLong0) - effMax * 1.03)
     }
 
     // --- yaw dynamics ------------------------------------------------------
@@ -402,8 +435,8 @@ export class Vehicle {
 
     // clamp extreme speeds
     const sp = Math.hypot(this.vx, this.vz)
-    if (sp > 104) {
-      const k = 104 / sp
+    if (sp > 108) {
+      const k = 108 / sp
       this.vx *= k
       this.vz *= k
     }

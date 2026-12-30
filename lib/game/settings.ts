@@ -1,4 +1,4 @@
-export type QualityPreset = 'auto' | 'low' | 'medium' | 'high' | 'ultra' | 'custom'
+export type QualityPreset = 'auto' | 'low' | 'medium' | 'high' | 'custom'
 export type ShadowQuality = 'off' | 'low' | 'high'
 export type TextureQuality = 'low' | 'high'
 export type HudMode = 'minimal' | 'telemetry' | 'hidden'
@@ -50,6 +50,8 @@ export interface AudioSettings {
   tires: number
   collisions: number
   music: number
+  /** Dedicated soundtrack mute, independent of the master mute. */
+  musicMuted: boolean
 }
 
 export type ControlAction =
@@ -58,6 +60,7 @@ export type ControlAction =
   | 'steerLeft'
   | 'steerRight'
   | 'handbrake'
+  | 'nitro'
   | 'shiftUp'
   | 'shiftDown'
   | 'camera'
@@ -74,11 +77,14 @@ export interface ControlSettings {
 }
 
 export interface TouchSettings {
+  /** Manual steering mode used when gyroscope steering is off or unavailable. */
   steerMode: TouchSteerMode
   sensitivity: number
   /** Scales the tilt angle needed for full lock when steering by device motion. */
   tiltSensitivity: number
   layout: TouchLayout
+  /** Gyroscope / sensor-fusion steering. On by default on supported mobile devices. */
+  gyroEnabled: boolean
 }
 
 export interface InterfaceSettings {
@@ -148,23 +154,6 @@ export const GRAPHICS_PRESETS: Record<Exclude<QualityPreset, 'custom' | 'auto'>,
     bloomIntensity: 1,
     motionBlurStrength: 0,
   },
-  ultra: {
-    preset: 'ultra',
-    resolutionScale: 1,
-    shadowQuality: 'high',
-    reflections: 'high',
-    antiAliasing: true,
-    ambientOcclusion: true,
-    motionBlur: true,
-    bloom: true,
-    drawDistance: 1.25,
-    textureQuality: 'high',
-    fpsLimit: 0,
-    brightness: 1,
-    exposure: 1,
-    bloomIntensity: 1,
-    motionBlurStrength: 1,
-  },
 }
 
 export const DEFAULT_BINDINGS: KeyBindings = {
@@ -173,6 +162,7 @@ export const DEFAULT_BINDINGS: KeyBindings = {
   steerLeft: 'KeyA',
   steerRight: 'KeyD',
   handbrake: 'Space',
+  nitro: 'ShiftLeft',
   shiftUp: 'KeyE',
   shiftDown: 'KeyQ',
   camera: 'KeyC',
@@ -188,6 +178,7 @@ export const CONTROL_ACTIONS: { id: ControlAction; label: string; group: 'drivin
   { id: 'steerLeft', label: 'Steer Left', group: 'driving' },
   { id: 'steerRight', label: 'Steer Right', group: 'driving' },
   { id: 'handbrake', label: 'Handbrake', group: 'driving' },
+  { id: 'nitro', label: 'Nitro Boost', group: 'driving' },
   { id: 'shiftUp', label: 'Shift Up (manual)', group: 'driving' },
   { id: 'shiftDown', label: 'Shift Down (manual)', group: 'driving' },
   { id: 'camera', label: 'Change Camera', group: 'session' },
@@ -218,6 +209,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
     tires: 0.85,
     collisions: 0.9,
     music: 0.35,
+    musicMuted: false,
   },
   controls: {
     bindings: { ...DEFAULT_BINDINGS },
@@ -228,6 +220,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
     sensitivity: 1,
     tiltSensitivity: 1,
     layout: 'standard',
+    gyroEnabled: true,
   },
   ui: {
     hudMode: 'minimal',
@@ -247,10 +240,17 @@ export function resolveAutoGraphics(device?: { coarse: boolean; cores: number })
 
 function mergeSettings(raw: Partial<GameSettings> | null | undefined): GameSettings {
   const r = raw ?? {}
-  const preset = r.graphics?.preset
-  const validPreset = preset && (preset === 'auto' || preset === 'custom' || preset in GRAPHICS_PRESETS) ? preset : DEFAULT_SETTINGS.graphics.preset
+  const preset = r.graphics?.preset as string | undefined
+  // The old Ultra preset is retired: it caused shader/post-FX glitches on weaker GPUs. Saved
+  // Ultra profiles fall back to the tuned High preset instead of resurrecting its settings.
+  const wasUltra = preset === 'ultra'
+  const validPreset =
+    preset === 'auto' || preset === 'custom' || (preset && preset in GRAPHICS_PRESETS) ? (preset as QualityPreset) : DEFAULT_SETTINGS.graphics.preset
+  const graphics = wasUltra
+    ? { ...GRAPHICS_PRESETS.high }
+    : { ...DEFAULT_SETTINGS.graphics, ...(r.graphics ?? {}), preset: validPreset }
   return {
-    graphics: { ...DEFAULT_SETTINGS.graphics, ...(r.graphics ?? {}), preset: validPreset },
+    graphics,
     driving: { ...DEFAULT_SETTINGS.driving, ...(r.driving ?? {}) },
     camera: { ...DEFAULT_SETTINGS.camera, ...(r.camera ?? {}) },
     audio: { ...DEFAULT_SETTINGS.audio, ...(r.audio ?? {}) },
@@ -264,7 +264,17 @@ function mergeSettings(raw: Partial<GameSettings> | null | undefined): GameSetti
 }
 
 function mergeTouch(raw: Partial<TouchSettings> | null | undefined): TouchSettings {
+  const legacy = (raw ?? {}) as Partial<TouchSettings> & { steerMode?: string }
   const merged = { ...DEFAULT_SETTINGS.touch, ...(raw ?? {}) }
+  // Older builds folded sensor steering into steerMode: 'tilt'. That now lives on the dedicated
+  // gyroscope toggle, so migrate it and keep wheel as the manual fallback.
+  if (legacy.steerMode === 'tilt') {
+    merged.gyroEnabled = legacy.gyroEnabled ?? true
+    merged.steerMode = 'wheel'
+  }
+  if (merged.steerMode !== 'wheel' && merged.steerMode !== 'buttons') merged.steerMode = 'wheel'
+  if (merged.layout !== 'standard' && merged.layout !== 'mirrored') merged.layout = 'standard'
+  merged.gyroEnabled = merged.gyroEnabled !== false
   const tilt = merged.tiltSensitivity
   // Builds saved before tilt steering existed have no tilt sensitivity — fall back to default.
   merged.tiltSensitivity = typeof tilt === 'number' && Number.isFinite(tilt) ? Math.min(2, Math.max(0.5, tilt)) : 1

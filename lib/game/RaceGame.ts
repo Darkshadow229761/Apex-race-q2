@@ -66,6 +66,7 @@ interface FxAccumulator {
   dust: number
   launch: number
   exhaust: number
+  spray: number
 }
 
 function circlePositions(v: Vehicle, out: THREE.Vector3[]) {
@@ -100,6 +101,7 @@ export class RaceGame {
   private readonly sparks: ParticleSystem
   private readonly debris: ParticleSystem
   private readonly flame: ParticleSystem
+  private readonly spray: ParticleSystem
 
   setup!: RaceSetup
   phase: RacePhase = 'menu'
@@ -175,6 +177,7 @@ export class RaceGame {
   private flameOrange = new THREE.Color(1.0, 0.36, 0.07)
   private flameBlue = new THREE.Color(0.22, 0.42, 1.0)
   private exhaustSmoke = new THREE.Color(0.2, 0.2, 0.21)
+  private sprayMist = new THREE.Color(0.8, 0.86, 0.95)
 
   private tmpA = new THREE.Vector3()
   private tmpB = new THREE.Vector3()
@@ -236,6 +239,7 @@ export class RaceGame {
       treeBudget: this.qualityHigh ? 960 : 520,
     })
     this.scenery = buildTrackScenery(this.track, this.scene, this.qualityHigh ? 8 : 4)
+    this.env.attachScenery(this.scenery)
     this.rig = new CameraRig(window.innerWidth / Math.max(1, window.innerHeight))
 
     // ---- create the player first, then six independent opponents ----
@@ -263,7 +267,8 @@ export class RaceGame {
     this.dust = new ParticleSystem(this.scene, 400, false, 1.25)
     this.sparks = new ParticleSystem(this.scene, 240, true, 0.75)
     this.debris = new ParticleSystem(this.scene, 180, false, 0.55)
-    this.flame = new ParticleSystem(this.scene, 96, true, 1.1)
+    this.flame = new ParticleSystem(this.scene, 180, true, 1.1)
+    this.spray = new ParticleSystem(this.scene, 460, false, 1.9)
     this.skid = new SkidMarks(this.scene, 1300)
 
     this.postfx = new PostFX(this.renderer, this.scene, this.rig.camera, this.qualityHigh)
@@ -296,6 +301,8 @@ export class RaceGame {
       redline: 8000,
       throttle: 0,
       brake: 0,
+      nitro: 1,
+      nitroActive: false,
       steerInput: 0,
       handbrake: 0,
       lap: 1,
@@ -436,14 +443,9 @@ export class RaceGame {
     this.adaptiveStep = 0
     this.adaptiveCooldown = 0
     this.fpsLimit = Math.max(0, g.fpsLimit)
-    this.env.setShadowQuality(g.shadowQuality)
     this.env.setReflections(g.reflections)
     this.env.setDrawDistance(g.drawDistance)
-    this.postfx.setOptions({
-      ambientOcclusion: g.ambientOcclusion,
-      bloom: g.bloom,
-      antiAliasing: g.antiAliasing,
-    })
+    this.syncPostFx()
     this.env.setExposureScale(g.exposure ?? 1)
     this.postfx.setBrightness(g.brightness ?? 1)
     this.postfx.setBloomScale(g.bloomIntensity ?? 1)
@@ -490,6 +492,7 @@ export class RaceGame {
       tires: a.tires,
       collisions: a.collisions,
       music: a.music,
+      musicMuted: a.musicMuted ?? false,
     })
   }
 
@@ -555,7 +558,7 @@ export class RaceGame {
 
   startRace(setup: RaceSetup) {
     this.audio.unlock()
-    this.audio.setMenuMusic(false)
+    this.audio.setMusicScene('race')
     this.photoMode = false
     this.rig.setPhotoMode(false)
     this.rig.photoMode = false
@@ -620,7 +623,7 @@ export class RaceGame {
     this.photoMode = false
     this.rig.setPhotoMode(false)
     this.audio.setPaused(false)
-    this.audio.setMenuMusic(true)
+    this.audio.setMusicScene('menu')
     this.callbacks.onPause?.(false)
     this.phase = 'menu'
     this.phaseTime = 0
@@ -689,7 +692,8 @@ export class RaceGame {
     const h = Math.max(1, Math.floor(height))
     this.resizeW = w
     this.resizeH = h
-    const cap = this.qualityHigh ? 1.5 : 1.0
+    // 1.3× DPR keeps high-DPI displays crisp while capping the pixel count the post chain has to push
+    const cap = this.qualityHigh ? 1.3 : 1.0
     const base = Math.min(window.devicePixelRatio || 1, cap)
     const dpr = Math.max(0.5, base * this.resolutionScale())
     this.pixelRatio = dpr
@@ -700,8 +704,8 @@ export class RaceGame {
   }
 
   private resolutionScale() {
-    const adaptive = this.autoQuality ? [1, 0.84, 0.7, 0.58][Math.min(this.adaptiveStep, 3)] : 1
-    const scale = adaptive * clamp(this.gfx.resolutionScale, 0.4, 1.2)
+    const adaptive = this.autoQuality ? [1, 0.88, 0.78, 0.68, 0.56][Math.min(this.adaptiveStep, 4)] : 1
+    const scale = adaptive * clamp(this.gfx.resolutionScale, 0.4, 1)
     return this.softwareGL ? Math.min(0.7, scale) : scale
   }
 
@@ -772,7 +776,7 @@ export class RaceGame {
     this.order.forEach((v, i) => (v.position = i + 1))
     this.lastPlayerPosition = this.player.position
     this.lastOrderIds = this.order.map((v) => v.id)
-    this.fxAcc = this.vehicles.map(() => ({ smoke: 0, dust: 0, launch: 0, exhaust: 0 }))
+    this.fxAcc = this.vehicles.map(() => ({ smoke: 0, dust: 0, launch: 0, exhaust: 0, spray: 0 }))
   }
 
   /* ---------------- dynamic reflection probe ---------------- */
@@ -786,19 +790,44 @@ export class RaceGame {
     }
   }
 
+  /** Current auto-quality level: 0 = full, higher = progressively lighter post FX, shadows, then resolution. */
+  private get adaptiveLevel() {
+    return this.autoQuality ? this.adaptiveStep : 0
+  }
+
+  /**
+   * Applies the effect chain for the current quality level. Under Auto, sustained low frame
+   * rates step down the expensive passes (probe → AO → shadows → bloom/SMAA → resolution) in a
+   * fixed order so the frame rate recovers without flickering passes on and off.
+   */
+  private syncPostFx() {
+    const level = this.adaptiveLevel
+    this.postfx.setOptions({
+      ambientOcclusion: this.gfx.ambientOcclusion && level < 2,
+      bloom: this.gfx.bloom && level < 3,
+      antiAliasing: this.gfx.antiAliasing && level < 3,
+    })
+    const shadow: GraphicsSettings['shadowQuality'] =
+      this.gfx.shadowQuality === 'high' && level >= 2 ? 'low' : this.gfx.shadowQuality
+    this.env.setShadowQuality(shadow)
+    this.syncProbe()
+  }
+
   /** Switches the live cube probe on only when the GPU and quality tier can afford six extra faces. */
   private syncProbe() {
-    const on = !this.softwareGL && this.qualityHigh && this.gfx.reflections === 'high' && this.adaptiveStep < 2
+    const on = !this.softwareGL && this.qualityHigh && this.gfx.reflections === 'high' && this.adaptiveLevel < 1
     if (on === this.probeEnabled) return
     this.probeEnabled = on
     for (const v of this.vehicles) this.applyProbeToVisual(v.visual.reflective)
+    // Puddles share the live cube probe so they reflect the stands, lights and cars around them.
+    this.scenery.setPuddleEnvMap(on ? this.probe.texture : null)
     if (on) this.probe.markDirty()
   }
 
   private updateProbe(dt: number) {
     if (!this.probeEnabled) return
     const moving = this.phase === 'racing' && Math.abs(this.player.vLong) > 8
-    this.probe.setInterval(moving ? 0.18 : 0.4)
+    this.probe.setInterval(moving ? 0.24 : 0.5)
     this.probeFocus.copy(this.player.pos)
     this.probeFocus.y += 1.15
     this.probe.update(dt, this.renderer, this.scene, this.probeFocus, [this.player.visual.root])
@@ -849,6 +878,7 @@ export class RaceGame {
     this.player.input.brake = s.brake
     this.player.input.steer = s.steer
     this.player.input.handbrake = this.phase === 'racing' ? s.handbrake : 0
+    this.player.input.nitro = this.phase === 'racing' ? s.nitro : 0
   }
 
   /* ================================================================ */
@@ -873,6 +903,7 @@ export class RaceGame {
       this.fpsAcc = 0
     }
     if (this.paused) {
+      this.postfx.setBoost(0)
       this.postfx.render(0, this.rig.camera)
       return
     }
@@ -881,6 +912,8 @@ export class RaceGame {
       this.env.update(dt, this.phaseTime, this.player.pos, this.rig.camera)
       this.updateParticles(dt)
       this.postfx.setMotionBlur(0)
+      this.postfx.setBoost(0)
+      this.postfx.setRain(this.env.rainAmount)
       this.postfx.render(dt, this.rig.camera)
       return
     }
@@ -888,9 +921,15 @@ export class RaceGame {
     this.updateProbe(dt)
     const speedNorm = clamp(Math.abs(this.player.vLong) / this.player.tuning.maxSpeed, 0, 1)
     const blurStrength = clamp(this.gfx.motionBlurStrength ?? 1, 0, 1.5)
+    // Subtle radial speed blur while boosting, even when the optional high-speed blur is off.
+    const boostBlur = this.phase === 'racing' ? this.player.boost * 0.16 : 0
     this.postfx.setMotionBlur(
-      this.gfx.motionBlur && this.phase === 'racing' ? speedNorm * speedNorm * 0.95 * blurStrength : 0,
+      this.phase === 'racing'
+        ? Math.max(this.gfx.motionBlur ? speedNorm * speedNorm * 0.95 * blurStrength : 0, boostBlur)
+        : 0,
     )
+    this.postfx.setBoost(this.phase === 'racing' || this.phase === 'countdown' ? this.player.boost : 0)
+    this.postfx.setRain(this.env.rainAmount)
     this.postfx.render(dt, this.rig.camera)
     if (this.mirrorEnabled && (this.phase === 'racing' || this.phase === 'countdown')) this.renderMirror()
     this.trackPerformance(rawDt)
@@ -937,18 +976,19 @@ export class RaceGame {
     this.adaptiveTimer += rawDt
     if (this.adaptiveTimer > 2.2) {
       const avg = this.frameTimeAcc / Math.max(1, this.frameCount)
-      if (avg > 1 / 48 && this.adaptiveStep < 3) {
-        // drop internal resolution first — the cheapest way to hold a playable frame rate
+      if (avg > 1 / 46 && this.adaptiveStep < 4) {
+        // step down in a fixed order: probe → AO → shadow detail → bloom/SMAA → resolution
         this.adaptiveStep++
         this.adaptiveCooldown = 5
+        this.syncPostFx()
         this.resize(this.resizeW, this.resizeH)
-      } else if (avg < 1 / 59 && this.adaptiveStep > 0 && this.adaptiveCooldown <= 0) {
+      } else if (avg < 1 / 61 && this.adaptiveStep > 0 && this.adaptiveCooldown <= 0) {
+        // only climb back when there is real headroom, so quality stays steady on borderline GPUs
         this.adaptiveStep--
-        this.adaptiveCooldown = 8
+        this.adaptiveCooldown = 10
+        this.syncPostFx()
         this.resize(this.resizeW, this.resizeH)
       }
-      // when the resolution has already dropped twice, stop paying for the cube probe
-      this.syncProbe()
       this.adaptiveTimer = 0
       this.frameTimeAcc = 0
       this.frameCount = 0
@@ -956,6 +996,7 @@ export class RaceGame {
   }
 
   private update(dt: number) {
+    this.audio.setRain(this.env.rainAmount)
     switch (this.phase) {
       case 'menu':
         this.updateMenu(dt)
@@ -974,7 +1015,7 @@ export class RaceGame {
 
   private updateMenu(dt: number) {
     this.phaseTime += dt
-    this.audio.setMenuMusic(true)
+    this.audio.setMusicScene('menu')
     this.player.input.throttle = 0
     this.player.input.brake = 0
     this.player.input.steer = 0
@@ -1112,6 +1153,7 @@ export class RaceGame {
     this.rig.update(dt, state, this.player, {
       speedNorm: clamp(Math.abs(this.player.vLong) / this.player.tuning.maxSpeed, 0, 1),
       showcase,
+      boost: this.player.boost,
     })
     this.env.update(dt, this.phaseTime, this.player.pos, this.rig.camera)
     this.updateParticles(dt)
@@ -1237,6 +1279,7 @@ export class RaceGame {
         const subtitle = gained === 1 && passed ? `Passed ${passed.config.driver}` : `Gained ${gained} places`
         this.emitEvent('overtake', `P${newPos} · OVERTAKE`, subtitle, 'good')
         this.audio.whoosh()
+        this.audio.crowdCheer(0.6 + Math.min(0.5, gained * 0.2))
       } else {
         const lost = newPos - prevPos
         const passedId = prevIds[playerIdx]
@@ -1258,6 +1301,7 @@ export class RaceGame {
     this.resultsShown = false
     this.results = this.computeResults(order)
     this.audio.finishFanfare()
+    this.audio.crowdCheer(1.25)
     const pos = this.results.playerPosition
     this.emitEvent(
       'finish',
@@ -1609,12 +1653,90 @@ export class RaceGame {
         }
       }
 
+      // rain: rooster tail of mist thrown off the rear tyres on the wet surface
+      const rainWet = this.env.rainAmount
+      if (rainWet > 0.05 && speed > 8 && !v.offTrack) {
+        acc.spray += clamp(speed * 1.8, 6, 70) * rainWet * dt
+        while (acc.spray >= 1) {
+          acc.spray -= 1
+          const side = Math.random() < 0.5 ? -1 : 1
+          v.localToWorld(side * (0.78 + Math.random() * 0.14), 0.12, -1.5, this.tmpA)
+          this.spray.emit({
+            x: this.tmpA.x,
+            y: this.tmpA.y,
+            z: this.tmpA.z,
+            vx: v.vx * 0.34 + (Math.random() - 0.5) * 1.3 - Math.cos(v.yaw) * side * 0.4,
+            vy: 0.5 + Math.random() * 1.1,
+            vz: v.vz * 0.34 + (Math.random() - 0.5) * 1.3 + Math.sin(v.yaw) * side * 0.4,
+            size: 0.26 + Math.random() * 0.26,
+            growth: 2.5 + Math.random() * 0.6,
+            life: 0.3 + Math.random() * 0.42,
+            color: this.sprayMist,
+            alpha: 0.13 + Math.random() * 0.14,
+            gravity: 0.3,
+            drag: 1.15,
+            fadeIn: 0.14,
+          })
+        }
+      } else if (acc.spray > 0) {
+        acc.spray = 0
+      }
+
       // exhaust pops on upshifts
       const prevGear = this.lastGear.get(v.id)
       if (prevGear != null && v.gear > prevGear && v.input.throttle > 0.45 && speed > 4) {
         this.emitExhaustPop(v, 1)
       }
       this.lastGear.set(v.id, v.gear)
+
+      // nitro boost flames: twin blue-orange afterburner plume plus heat haze
+      if (v.isPlayer && v.boost > 0.04) {
+        acc.exhaust += dt * 58 * v.boost
+        while (acc.exhaust >= 1) {
+          acc.exhaust -= 1
+          for (let k = 0; k < 2; k++) {
+            const side = k === 0 ? -1 : 1
+            v.localToWorld(side * 0.22, 0.4, -2.48, this.tmpA)
+            const core = Math.random() < 0.45
+            this.flame.emit({
+              x: this.tmpA.x,
+              y: this.tmpA.y,
+              z: this.tmpA.z,
+              vx: v.vx * 0.5 - Math.sin(v.yaw) * (4.2 + Math.random() * 4.5) + (Math.random() - 0.5) * 0.7,
+              vy: 0.2 + Math.random() * 0.5,
+              vz: v.vz * 0.5 - Math.cos(v.yaw) * (4.2 + Math.random() * 4.5) + (Math.random() - 0.5) * 0.7,
+              size: (core ? 0.16 : 0.13) + Math.random() * 0.1,
+              growth: 1.9,
+              life: 0.07 + Math.random() * 0.09,
+              color: core ? this.flameBlue : this.flameOrange,
+              alpha: (0.7 + Math.random() * 0.25) * v.boost,
+              gravity: 0.5,
+              drag: 4.0,
+              fadeIn: 0.01,
+            })
+          }
+          if (Math.random() < 0.35) {
+            const side = Math.random() < 0.5 ? -1 : 1
+            v.localToWorld(side * 0.22, 0.42, -2.65, this.tmpA)
+            this.smoke.emit({
+              x: this.tmpA.x,
+              y: this.tmpA.y,
+              z: this.tmpA.z,
+              vx: v.vx * 0.32 - Math.sin(v.yaw) * 2.4 + (Math.random() - 0.5) * 0.8,
+              vy: 0.35 + Math.random() * 0.5,
+              vz: v.vz * 0.32 - Math.cos(v.yaw) * 2.4 + (Math.random() - 0.5) * 0.8,
+              size: 0.22 + Math.random() * 0.16,
+              growth: 2.4,
+              life: 0.32 + Math.random() * 0.3,
+              color: this.exhaustSmoke,
+              alpha: 0.16 + Math.random() * 0.08,
+              gravity: 0.35,
+              drag: 1.8,
+              fadeIn: 0.06,
+            })
+          }
+        }
+      }
 
       // launch / idle exhaust haze for the player
       if (v.isPlayer && speed < 26 && v.input.throttle > 0.35) {
@@ -1696,6 +1818,7 @@ export class RaceGame {
     this.sparks.update(dt, camera, h)
     this.debris.update(dt, camera, h)
     this.flame.update(dt, camera, h)
+    this.spray.update(dt, camera, h)
   }
 
   private updateAudio(dt: number) {
@@ -1744,6 +1867,8 @@ export class RaceGame {
     t.rpm = p.rpm
     t.throttle = p.input.throttle
     t.brake = p.input.brake
+    t.nitro = p.nitro
+    t.nitroActive = p.nitroActive
     t.steerInput = p.input.steer
     t.handbrake = p.handbrakeAmt
     t.lap = laps > 0 ? Math.min(laps, p.lap + 1) : p.lap + 1

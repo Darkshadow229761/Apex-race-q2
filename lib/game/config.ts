@@ -1,5 +1,6 @@
 export const WORLD_SCALE = 1.12
-export const ROAD_HALF = 8.0
+/** Half-width of the asphalt. Widened ~18% over the original 8.0 m for overtaking room. */
+export const ROAD_HALF = 9.4
 export const KERB_WIDTH = 1.15
 export const TRACK_NAME = 'VALE CIRCUIT'
 export const TRACK_LOCATION = 'LIGURIA · ITALIA'

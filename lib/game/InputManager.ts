@@ -2,7 +2,7 @@ import { clamp } from './config'
 import { DEFAULT_BINDINGS, type KeyBindings } from './settings'
 
 export type DriveAction = 'camera' | 'reset' | 'shiftUp' | 'shiftDown'
-export type TouchKey = 'left' | 'right' | 'throttle' | 'brake' | 'handbrake'
+export type TouchKey = 'left' | 'right' | 'throttle' | 'brake' | 'handbrake' | 'nitro'
 
 export interface InputSample {
   throttle: number
@@ -10,6 +10,7 @@ export interface InputSample {
   /** -1..1, positive steers left: the sign follows the vehicle's positive-yaw-rate (anticlockwise) convention. */
   steer: number
   handbrake: number
+  nitro: number
 }
 
 /** Arrow keys always mirror the primary drive bindings, on top of any custom keys the player picks. */
@@ -18,6 +19,7 @@ const ALT_KEYS: Partial<Record<keyof KeyBindings, string[]>> = {
   brake: ['ArrowDown'],
   steerLeft: ['ArrowLeft'],
   steerRight: ['ArrowRight'],
+  nitro: ['ShiftRight'],
 }
 
 const PREVENT_DEFAULT = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])
@@ -34,7 +36,7 @@ export class InputManager {
   private gamepadEnabled = true
   private suspended = true
   private padPrev: boolean[] = []
-  private touch = { left: false, right: false, throttle: false, brake: false, handbrake: false }
+  private touch = { left: false, right: false, throttle: false, brake: false, handbrake: false, nitro: false }
   private touchSteer: number | null = null
   private tiltSteer: number | null = null
   private readonly onAction: (action: DriveAction) => void
@@ -85,7 +87,7 @@ export class InputManager {
   /** Drops every held input so nothing stays latched after pause, blur or a lost pointer. */
   clear(resetTilt = true) {
     this.keys.clear()
-    this.touch = { left: false, right: false, throttle: false, brake: false, handbrake: false }
+    this.touch = { left: false, right: false, throttle: false, brake: false, handbrake: false, nitro: false }
     this.touchSteer = null
     if (resetTilt) this.tiltSteer = null
     this.padPrev = []
@@ -93,7 +95,7 @@ export class InputManager {
   }
 
   sample(opts: { steeringSensitivity: number; brakeSensitivity: number }): InputSample {
-    if (this.suspended) return { throttle: 0, brake: 0, steer: 0, handbrake: 0 }
+    if (this.suspended) return { throttle: 0, brake: 0, steer: 0, handbrake: 0, nitro: 0 }
     const held = (action: keyof KeyBindings) => {
       if (this.keys.has(this.bindings[action])) return true
       const alts = ALT_KEYS[action]
@@ -131,6 +133,7 @@ export class InputManager {
       brake: clamp(brake * opts.brakeSensitivity, 0, 1),
       steer: clamp(steer, -1, 1),
       handbrake: clamp(handbrake, 0, 1),
+      nitro: held('nitro') || this.touch.nitro ? 1 : 0,
     }
   }
 

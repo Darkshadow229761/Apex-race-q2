@@ -48,9 +48,9 @@ export const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
 function GraphicsPanel({ settings, onChange }: PanelProps) {
   const g = settings.graphics
   const set = (patch: Partial<GraphicsSettings>) => onChange(updateGraphics(settings, patch))
-  const presets: { id: Exclude<QualityPreset, 'custom'>; label: string; meta: string }[] = [
+  const presets: { id: Exclude<QualityPreset, 'custom' | 'auto'> | 'auto'; label: string; meta: string }[] = [
     { id: 'auto', label: 'AUTO', meta: 'ADAPTIVE RES · AUTO FPS' },
-    ...(['low', 'medium', 'high', 'ultra'] as const).map((id) => ({
+    ...(['low', 'medium', 'high'] as const).map((id) => ({
       id,
       label: id.toUpperCase(),
       meta: `${Math.round(GRAPHICS_PRESETS[id].resolutionScale * 100)}% · ${GRAPHICS_PRESETS[id].fpsLimit || '∞'} FPS`,
@@ -339,13 +339,13 @@ function DrivingPanel({ settings, onChange }: PanelProps) {
 function AudioPanel({ settings, onChange }: PanelProps) {
   const a = settings.audio
   const set = (patch: Partial<GameSettings['audio']>) => onChange({ ...settings, audio: { ...a, ...patch } })
-  const rows: { key: keyof GameSettings['audio']; label: string; hint: string }[] = [
+  const rows: { key: 'master' | 'engine' | 'ambient' | 'tires' | 'collisions' | 'music'; label: string; hint: string }[] = [
     { key: 'master', label: 'Master Volume', hint: 'Overall output level' },
     { key: 'engine', label: 'Engine', hint: 'Powertrain and exhaust' },
     { key: 'ambient', label: 'Environment', hint: 'Wind, gravel and crowd' },
     { key: 'tires', label: 'Tires', hint: 'Scrub and squeal' },
     { key: 'collisions', label: 'Collisions', hint: 'Impacts and scrapes' },
-    { key: 'music', label: 'Menu Music', hint: 'Ambient pad while browsing menus' },
+    { key: 'music', label: 'Music Volume', hint: 'Peaceful instrumental soundtrack' },
   ]
   return (
     <div className="settings-body">
@@ -363,6 +363,12 @@ function AudioPanel({ settings, onChange }: PanelProps) {
             onChange={(v) => set({ [r.key]: v })}
           />
         ))}
+        <ToggleRow
+          label="Mute Music"
+          hint="Silences the soundtrack only — engine, tyres and effects stay on"
+          checked={a.musicMuted ?? false}
+          onChange={(v) => set({ musicMuted: v })}
+        />
       </section>
     </div>
   )
@@ -474,10 +480,11 @@ function describeTilt(snapshot: TiltSnapshot): string {
 function TouchControlsSection({ settings, onChange }: PanelProps) {
   const t = settings.touch
   const set = (patch: Partial<GameSettings['touch']>) => onChange({ ...settings, touch: { ...t, ...patch } })
-  const tiltMode = t.steerMode === 'tilt'
+  // Gyro steering is the default mobile steering; the manual mode is the fallback when it is off.
+  const gyroOn = t.gyroEnabled !== false
 
   const [tiltSetup, setTiltSetup] = useState<TiltSetup>(() =>
-    t.steerMode === 'tilt' ? (tiltSupported() ? 'checking' : 'unsupported') : 'idle',
+    t.gyroEnabled !== false ? (tiltSupported() ? 'checking' : 'unsupported') : 'idle',
   )
   const [tiltReadout, setTiltReadout] = useState<{ status: string; neutral: string }>(EMPTY_READOUT)
   const meterRef = useRef<TiltMeterHandle>(null)
@@ -485,7 +492,7 @@ function TouchControlsSection({ settings, onChange }: PanelProps) {
   const armRef = useRef(0)
   const tiltSensitivityRef = useRef(t.tiltSensitivity)
   tiltSensitivityRef.current = t.tiltSensitivity
-  const tiltAtMount = useRef(t.steerMode === 'tilt')
+  const tiltAtMount = useRef(t.gyroEnabled !== false)
 
   const releaseSensors = useCallback(() => {
     armRef.current += 1
@@ -536,11 +543,11 @@ function TouchControlsSection({ settings, onChange }: PanelProps) {
   }, [])
 
   useEffect(() => {
-    if (tiltMode) return
+    if (gyroOn) return
     releaseSensors()
     setTiltSetup('idle')
     setTiltReadout(EMPTY_READOUT)
-  }, [tiltMode, releaseSensors])
+  }, [gyroOn, releaseSensors])
 
   useEffect(() => {
     // Returning to the panel with tilt already selected: re-arm the preview when the browser
@@ -572,24 +579,28 @@ function TouchControlsSection({ settings, onChange }: PanelProps) {
   return (
     <section className="settings-group">
       <h3 className="settings-group__title">Touch Controls</h3>
+      <ToggleRow
+        label="Gyroscope Steering"
+        hint="Sensor-fusion gyro steering — on by default on supported phones and tablets. Turn off to use manual steering."
+        checked={gyroOn}
+        onChange={(v) => {
+          set({ gyroEnabled: v })
+          // Arm inside the tap so the browser can ask for motion access in the gesture.
+          if (v) void armSensors()
+        }}
+      />
       <div className="field-row">
         <div className="field-row__text">
-          <span className="field-row__label">Steering Mode</span>
-          <span className="field-row__hint">Tilt steering, touch arrows, or virtual steering wheel</span>
+          <span className="field-row__label">Manual Steering Mode</span>
+          <span className="field-row__hint">Used whenever gyroscope steering is off or unavailable</span>
         </div>
         <Segmented
-          label="Touch steering mode"
+          label="Manual touch steering mode"
           small
-          value={t.steerMode}
-          onChange={(v) => {
-            const mode = v as TouchSteerMode
-            set({ steerMode: mode })
-            // Arm inside the tap so the browser can ask for motion access in the gesture.
-            if (mode === 'tilt') void armSensors()
-          }}
+          value={t.steerMode === 'buttons' ? 'buttons' : 'wheel'}
+          onChange={(v) => set({ steerMode: v as TouchSteerMode })}
           options={[
-            { value: 'tilt', label: 'TILT', title: 'Tilt steering' },
-            { value: 'buttons', label: 'ARROWS', title: 'Touch arrows' },
+            { value: 'buttons', label: 'ARROWS', title: 'Touch arrow buttons' },
             { value: 'wheel', label: 'WHEEL', title: 'Virtual steering wheel' },
           ]}
         />
@@ -622,10 +633,10 @@ function TouchControlsSection({ settings, onChange }: PanelProps) {
           format={(v) => `${v.toFixed(2)}×`}
         />
       ) : null}
-      {t.steerMode === 'tilt' ? (
+      {gyroOn ? (
         <>
           <SliderRow
-            label="Tilt Steering Sensitivity"
+            label="Gyroscope Sensitivity"
             hint="Higher values need less tilt to reach full lock"
             value={t.tiltSensitivity}
             min={0.5}

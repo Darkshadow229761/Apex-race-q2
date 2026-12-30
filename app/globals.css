@@ -2488,6 +2488,64 @@ table.standings tr.is-player td:first-child {
   text-shadow: 0 2px 18px rgba(0, 0, 0, 0.75);
 }
 
+.hud-nitro {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: clamp(128px, 16vw, 190px);
+}
+
+.hud-nitro__label {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 0.54rem;
+  letter-spacing: 0.22em;
+  color: rgba(255, 255, 255, 0.58);
+  transition: color 0.15s linear;
+}
+
+.hud-nitro__track {
+  position: relative;
+  flex: 1;
+  height: 5px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.12);
+  transform: skewX(-16deg);
+}
+
+.hud-nitro__fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  background: linear-gradient(90deg, #4fe3ff, #7aa6ff 60%, #b58bff);
+  box-shadow: 0 0 10px rgba(88, 196, 255, 0.55);
+  transition:
+    transform 0.08s linear,
+    background 0.15s linear;
+}
+
+.hud-nitro.is-full .hud-nitro__label {
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.hud-nitro.is-active .hud-nitro__label {
+  color: #8fe9ff;
+}
+
+.hud-nitro.is-active .hud-nitro__fill {
+  background: linear-gradient(90deg, #b9f5ff, #57c9ff 45%, #8b7bff);
+  box-shadow: 0 0 16px rgba(110, 214, 255, 0.9);
+}
+
+.hud-nitro.is-low .hud-nitro__label {
+  color: rgba(255, 120, 104, 0.9);
+}
+
+.hud-nitro.is-low .hud-nitro__fill {
+  background: linear-gradient(90deg, #ff8a6b, #ff4a3a);
+  box-shadow: 0 0 10px rgba(255, 86, 64, 0.55);
+}
+
 .hud-rpm {
   display: flex;
   align-items: stretch;
@@ -3938,6 +3996,19 @@ table.laps-table tr.is-best td {
 
 .touch-chip.is-down {
   background: rgba(255, 255, 255, 0.24);
+}
+
+.touch-chip--nitro {
+  border-color: rgba(110, 214, 255, 0.55);
+  background: rgba(24, 66, 104, 0.42);
+  color: #d8f5ff;
+  box-shadow: 0 0 14px rgba(72, 176, 255, 0.24);
+}
+
+.touch-chip--nitro.is-down {
+  background: rgba(72, 176, 255, 0.55);
+  color: #05131d;
+  box-shadow: 0 0 20px rgba(110, 214, 255, 0.7);
 }
 
 /* tilt steering gauge (in-race, replaces the steering wheel in tilt mode) */

@@ -4,7 +4,9 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { BOARD_VARIANTS, makeBoardTexture, makeConcreteTexture, makeCrowdTexture, makeGrassTexture, makeWaterNormalTexture } from './textures'
 import { DRIVERS, ROAD_HALF, clamp, lerp, makeRng, smoothstep } from './config'
 import type { Track } from './Track'
-import { BeamBuilder } from './TrackScenery'
+import { BeamBuilder, type TrackSceneryHandles } from './TrackScenery'
+import { RainSystem } from './Rain'
+import { SpectatorCrowd, type GrandstandInfo } from './Spectators'
 
 /* ------------------------------------------------------------------ */
 /* Noise helpers                                                       */
@@ -71,6 +73,9 @@ interface AtmospherePreset {
   density: number
   exposure: number
   envI: number
+  /** Soft additive gradient dome that paints the cinematic orange/pink/purple band. */
+  veil?: { horizon: number; mid: number; top: number; strength: number }
+  sunGlare?: number
 }
 
 // Soft, balanced daylight: direct sun stays moderate and exposure does the rest, so
@@ -92,6 +97,8 @@ const TIME_PRESETS: Record<string, AtmospherePreset> = {
     density: 0.0011,
     exposure: 0.98,
     envI: 0.72,
+    veil: { horizon: 0xffb08a, mid: 0xc98fb8, top: 0x5a6f9e, strength: 0.32 },
+    sunGlare: 0.14,
   },
   day: {
     elev: 46,
@@ -109,40 +116,65 @@ const TIME_PRESETS: Record<string, AtmospherePreset> = {
     density: 0.00048,
     exposure: 1.0,
     envI: 0.86,
+    veil: { horizon: 0xdfe8f2, mid: 0xb6cbe6, top: 0x8fb0dc, strength: 0.07 },
+    sunGlare: 0.1,
   },
   golden: {
-    elev: 16.5,
-    az: 226,
-    sun: 0xffd2a4,
-    sunI: 1.65,
-    hemiSky: 0xa9c2e6,
-    hemiGround: 0x5b4c3a,
-    hemiI: 0.68,
-    turbidity: 3.4,
-    rayleigh: 1.45,
-    mie: 0.0066,
-    clouds: 0.52,
-    fog: 0xd2b192,
-    density: 0.00068,
-    exposure: 1.02,
-    envI: 0.82,
+    elev: 12.5,
+    az: 232,
+    sun: 0xffc38a,
+    sunI: 1.55,
+    hemiSky: 0xa9b8e6,
+    hemiGround: 0x5a4030,
+    hemiI: 0.66,
+    turbidity: 4.6,
+    rayleigh: 2.0,
+    mie: 0.008,
+    clouds: 0.56,
+    fog: 0xe2a77f,
+    density: 0.00078,
+    exposure: 1.0,
+    envI: 0.8,
+    veil: { horizon: 0xff9a5c, mid: 0xff7f9c, top: 0x7b5bc4, strength: 0.55 },
+    sunGlare: 0.12,
+  },
+  sunset: {
+    elev: 4.5,
+    az: 244,
+    sun: 0xff7a3c,
+    sunI: 1.35,
+    hemiSky: 0xb27fd6,
+    hemiGround: 0x462a3c,
+    hemiI: 0.6,
+    turbidity: 6.8,
+    rayleigh: 3.1,
+    mie: 0.013,
+    clouds: 0.6,
+    fog: 0xe8899c,
+    density: 0.00105,
+    exposure: 1.0,
+    envI: 0.74,
+    veil: { horizon: 0xff8a42, mid: 0xff5f96, top: 0x6a3fc0, strength: 0.82 },
+    sunGlare: 0.1,
   },
   dusk: {
-    elev: 6.5,
-    az: 252,
-    sun: 0xff8a52,
-    sunI: 1.1,
-    hemiSky: 0x7e8fb8,
-    hemiGround: 0x3d322c,
+    elev: 5,
+    az: 258,
+    sun: 0xff7050,
+    sunI: 1.05,
+    hemiSky: 0x8f7fc2,
+    hemiGround: 0x38272e,
     hemiI: 0.52,
-    turbidity: 5.2,
-    rayleigh: 2.7,
-    mie: 0.012,
-    clouds: 0.58,
-    fog: 0xb38983,
-    density: 0.00125,
-    exposure: 0.96,
-    envI: 0.64,
+    turbidity: 6.0,
+    rayleigh: 3.2,
+    mie: 0.014,
+    clouds: 0.6,
+    fog: 0xb06f8c,
+    density: 0.0012,
+    exposure: 0.98,
+    envI: 0.66,
+    veil: { horizon: 0xff6a4a, mid: 0xc9508f, top: 0x3f3a8f, strength: 0.7 },
+    sunGlare: 0.09,
   },
 }
 
@@ -168,6 +200,16 @@ export class Environment {
   private lastPresetExposure = 1.02
   private shadowQuality: 'off' | 'low' | 'high' = 'high'
   private sunGlare: THREE.Sprite | null = null
+
+  /** 0..1 rainfall intensity mirrored to the renderer (lens droplets, wet handling, audio). */
+  rainAmount = 0
+  private wetness = 0
+  private scenery: TrackSceneryHandles | null = null
+  private skyVeil!: THREE.Mesh
+  private skyVeilMat!: THREE.ShaderMaterial
+  private readonly stands: GrandstandInfo[] = []
+  private spectators: SpectatorCrowd | null = null
+  private rain: RainSystem | null = null
 
   constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, track: Track, quality: EnvironmentQuality) {
     this.track = track
@@ -202,8 +244,58 @@ export class Environment {
     u.cloudSpeed.value = 0.000035
     u.time.value = 0
     sky.frustumCulled = false
+    sky.renderOrder = -2
     scene.add(sky)
     this.sky = sky
+
+    // Soft gradient veil inside the sky dome: paints the orange → pink → purple sunset band and
+    // acts as a storm haze layer for rain. It follows the camera and stays hidden when strength is 0.
+    {
+      const veilMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uHorizon: { value: new THREE.Color(0xff8a42) },
+          uMid: { value: new THREE.Color(0xff5f96) },
+          uTop: { value: new THREE.Color(0x6a3fc0) },
+          uStrength: { value: 0 },
+        },
+        vertexShader: /* glsl */ `
+          varying vec3 vDir;
+          void main() {
+            vDir = position;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform vec3 uHorizon;
+          uniform vec3 uMid;
+          uniform vec3 uTop;
+          uniform float uStrength;
+          varying vec3 vDir;
+          void main() {
+            float h = clamp(normalize(vDir).y, -0.06, 1.0);
+            float t1 = smoothstep(-0.02, 0.1, h) * (1.0 - smoothstep(0.1, 0.32, h));
+            float t2 = smoothstep(0.06, 0.26, h) * (1.0 - smoothstep(0.26, 0.58, h));
+            float t3 = smoothstep(0.36, 0.78, h);
+            vec3 c = uHorizon * t1 + uMid * t2 + uTop * t3;
+            float a = (t1 + t2 * 0.72 + t3 * 0.4) * uStrength;
+            gl_FragColor = vec4(c, clamp(a, 0.0, 0.85));
+          }
+        `,
+        transparent: true,
+        depthWrite: false,
+        depthTest: true,
+        side: THREE.BackSide,
+        fog: false,
+        blending: THREE.NormalBlending,
+      })
+      const veil = new THREE.Mesh(new THREE.SphereGeometry(5000, 32, 16), veilMat)
+      veil.frustumCulled = false
+      veil.renderOrder = -1
+      veil.name = 'sky-veil'
+      scene.add(veil)
+      this.skyVeil = veil
+      this.skyVeilMat = veilMat
+    }
 
     // soft additive glare around the sun — sells the low golden-hour light and feeds bloom on high presets
     {
@@ -225,10 +317,10 @@ export class Environment {
         transparent: true,
         depthWrite: false,
         fog: false,
-        opacity: 0.18,
+        opacity: 0.12,
       })
       const glare = new THREE.Sprite(glareMat)
-      glare.scale.setScalar(440)
+      glare.scale.setScalar(410)
       glare.frustumCulled = false
       scene.add(glare)
       this.sunGlare = glare
@@ -299,6 +391,8 @@ export class Environment {
     this.buildGrandstand(scene, track.length * 0.072, -1, 58)
     this.buildGrandstand(scene, track.length * 0.027, -1, 27)
     this.buildGrandstand(scene, track.length * 0.35, 1, 32)
+    this.spectators = new SpectatorCrowd(scene, this.stands, quality.high ? 1 : 0.58)
+    this.rain = new RainSystem(scene, quality.high ? 2400 : 1300)
     this.buildLightTowers(scene)
     this.buildHouses(scene)
     this.buildTrucks(scene)
@@ -691,6 +785,7 @@ export class Environment {
     const rows = 10
     const xFront = side * (ROAD_HALF + 7.3)
     const xAt = (t: number) => xFront + side * D * t
+    this.stands.push({ x: pt.x, y: pt.y - 0.35, z: pt.z, yaw: Math.atan2(pt.fwdX, pt.fwdZ), side, xFront, D, H, rows, length })
 
     // stepped terrace
     for (let r = 0; r < rows; r++) {
@@ -1139,48 +1234,80 @@ export class Environment {
   /* Atmosphere & quality                                             */
   /* ================================================================ */
 
+  /** Lets the environment drive track wetness/reflections owned by the scenery builder. */
+  attachScenery(handles: TrackSceneryHandles) {
+    this.scenery = handles
+    handles.setWetness(this.wetness)
+  }
+
   applyAtmosphere(timeOfDay: string, weather: string) {
-    const p = TIME_PRESETS[timeOfDay] ?? TIME_PRESETS.golden
-    const elev = THREE.MathUtils.degToRad(p.elev)
+    const rainy = weather === 'rain' || weather === 'rainy-sunset'
+    const rainySunset = weather === 'rainy-sunset'
+    const overcast = weather === 'overcast'
+    const mist = weather === 'mist'
+    // Rainy Sunset is a complete combined environment regardless of the selected time of day.
+    const p = rainySunset ? TIME_PRESETS.sunset : (TIME_PRESETS[timeOfDay] ?? TIME_PRESETS.golden)
+    const elev = THREE.MathUtils.degToRad(p.elev - (rainy && !rainySunset ? 0.8 : 0))
     const az = THREE.MathUtils.degToRad(p.az)
     this.sunDir.set(Math.cos(elev) * Math.sin(az), Math.sin(elev), Math.cos(elev) * Math.cos(az)).normalize()
 
-    const overcast = weather === 'overcast'
-    const mist = weather === 'mist'
     const u = this.sky.material.uniforms
     u.sunPosition.value.copy(this.sunDir)
-    u.turbidity.value = p.turbidity + (overcast ? 2.6 : mist ? 1.6 : 0)
-    u.rayleigh.value = p.rayleigh * (overcast ? 0.62 : mist ? 0.8 : 1)
-    u.mieCoefficient.value = p.mie * (overcast ? 1.6 : mist ? 2.6 : 1)
-    u.cloudCoverage.value = clamp(p.clouds + (overcast ? 0.42 : mist ? 0.22 : 0), 0, 1)
-    u.cloudDensity.value = clamp(p.clouds + (overcast ? 0.34 : mist ? 0.12 : 0), 0, 1)
+    u.turbidity.value = p.turbidity + (overcast ? 2.6 : mist ? 1.6 : rainySunset ? 0.6 : rainy ? 4.4 : 0)
+    u.rayleigh.value = p.rayleigh * (overcast ? 0.62 : mist ? 0.8 : rainy && !rainySunset ? 0.56 : 1)
+    u.mieCoefficient.value = p.mie * (overcast ? 1.6 : mist ? 2.6 : rainy ? 2.1 : 1)
+    u.cloudCoverage.value = clamp(p.clouds + (overcast ? 0.42 : mist ? 0.22 : rainySunset ? 0.34 : rainy ? 0.5 : 0), 0, 1)
+    u.cloudDensity.value = clamp(p.clouds + (overcast ? 0.34 : mist ? 0.12 : rainySunset ? 0.36 : rainy ? 0.44 : 0), 0, 1)
+    u.cloudElevation.value = rainy ? 0.3 : 0.42
 
     this.sunLight.color.setHex(p.sun)
-    this.sunLight.intensity = p.sunI * (overcast ? 0.62 : mist ? 0.8 : 1)
-    this.hemiLight.color.setHex(p.hemiSky)
-    this.hemiLight.groundColor.setHex(p.hemiGround)
-    this.hemiLight.intensity = p.hemiI * (overcast ? 1.08 : 1)
+    this.sunLight.intensity = p.sunI * (overcast ? 0.62 : mist ? 0.8 : rainySunset ? 0.62 : rainy ? 0.32 : 1)
+    this.hemiLight.color.setHex(rainy && !rainySunset ? 0x8f9db3 : overcast ? 0xa3b0c2 : p.hemiSky)
+    this.hemiLight.groundColor.setHex(rainy && !rainySunset ? 0x373a42 : rainySunset ? 0x3a2632 : p.hemiGround)
+    this.hemiLight.intensity = p.hemiI * (overcast ? 1.08 : rainy ? 1.14 : 1)
 
-    this.fogColor.setHex(p.fog)
+    // Storm clouds swap the warm fog for a cool grey-blue haze; the rainy sunset keeps mauve.
+    const fogHex = rainySunset ? 0x8f5f7c : rainy ? 0x687380 : p.fog
+    this.fogColor.setHex(fogHex)
     const fog = this.scene.fog
     if (fog && 'density' in fog) {
       const fogExp = fog as THREE.FogExp2
       fogExp.color.copy(this.fogColor)
-      this.baseFogDensity = p.density * (overcast ? 1.35 : mist ? 2.35 : 1)
+      this.baseFogDensity = p.density * (overcast ? 1.35 : mist ? 2.35 : rainySunset ? 2.0 : rainy ? 2.55 : 1)
       fogExp.density = this.baseFogDensity / this.drawDistance
     }
     if (this.scene.background instanceof THREE.Color) this.scene.background.copy(this.fogColor)
-    this.lastPresetExposure = p.exposure + (overcast ? 0.04 : mist ? 0.06 : 0)
+    this.lastPresetExposure = p.exposure + (overcast ? 0.04 : mist ? 0.06 : rainy ? 0.02 : 0)
     this.renderer.toneMappingExposure = this.lastPresetExposure * this.exposureScale
-    this.baseEnvIntensity = p.envI
+    this.baseEnvIntensity = p.envI * (rainy ? 0.84 : 1)
     this.scene.environmentIntensity = this.baseEnvIntensity * this.reflectionFactor
     this.sunLight.position.copy(this.sunDir).multiplyScalar(170)
+
+    // Sky veil: sunset colour band, or a storm haze layer when raining.
+    const veil = rainy && !rainySunset
+      ? { horizon: 0x5d6a7a, mid: 0x4e5a6c, top: 0x323b4c, strength: 0.5 }
+      : rainySunset
+        ? { horizon: 0xff7f52, mid: 0xde5a92, top: 0x51389e, strength: 0.72 }
+        : (p.veil ?? { horizon: 0xffffff, mid: 0xffffff, top: 0xffffff, strength: 0 })
+    const vu = this.skyVeilMat.uniforms
+    ;(vu.uHorizon.value as THREE.Color).setHex(veil.horizon)
+    ;(vu.uMid.value as THREE.Color).setHex(veil.mid)
+    ;(vu.uTop.value as THREE.Color).setHex(veil.top)
+    vu.uStrength.value = veil.strength
+
     if (this.sunGlare) {
       const mat = this.sunGlare.material
       mat.color.setHex(p.sun)
-      mat.opacity = 0.18 * (overcast ? 0.2 : mist ? 0.4 : 1)
-      this.sunGlare.visible = !overcast
+      const baseGlare = p.sunGlare ?? 0.12
+      mat.opacity = baseGlare * (overcast ? 0.2 : mist ? 0.4 : rainy && !rainySunset ? 0.08 : rainySunset ? 0.55 : 1)
+      this.sunGlare.visible = !overcast && !mist && !(rainy && !rainySunset)
     }
+
+    // Wet track + rain systems
+    this.wetness = rainy ? 1 : 0
+    this.rainAmount = rainy ? (rainySunset ? 0.92 : 1) : 0
+    this.track.wetness = this.wetness
+    this.scenery?.setWetness(this.wetness)
   }
 
   /** User exposure trim, multiplied on top of the atmosphere's balanced exposure. */
@@ -1202,6 +1329,7 @@ export class Environment {
 
   setShadowQuality(quality: 'off' | 'low' | 'high') {
     if (this.shadowQuality === quality) return
+    const wasOn = this.shadowQuality !== 'off'
     this.shadowQuality = quality
     const on = quality !== 'off'
     this.renderer.shadowMap.enabled = on
@@ -1215,12 +1343,16 @@ export class Environment {
       }
       this.renderer.shadowMap.needsUpdate = true
     }
-    this.scene.traverse((obj) => {
-      const mesh = obj as THREE.Mesh
-      if (!mesh.isMesh || !mesh.material) return
-      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-      for (const m of mats) m.needsUpdate = true
-    })
+    // Only toggling shadows on/off changes the shader program. Resizing the map between high and
+    // low used to recompile every material in the scene, which caused a visible hitch mid-race.
+    if (on !== wasOn) {
+      this.scene.traverse((obj) => {
+        const mesh = obj as THREE.Mesh
+        if (!mesh.isMesh || !mesh.material) return
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+        for (const m of mats) m.needsUpdate = true
+      })
+    }
   }
 
   /* ================================================================ */
@@ -1240,7 +1372,10 @@ export class Environment {
 
     // keep the huge sky dome centred on the camera
     this.sky.position.set(camera.position.x, 0, camera.position.z)
+    this.skyVeil.position.set(camera.position.x, 0, camera.position.z)
     if (this.sunGlare) this.sunGlare.position.copy(camera.position).addScaledVector(this.sunDir, 2400)
+    this.rain?.update(dt, camera, this.rainAmount)
+    this.spectators?.update(dt, camera)
     void elapsed
   }
 }

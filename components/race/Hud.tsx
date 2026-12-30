@@ -51,6 +51,8 @@ export function Hud({
   const speedRef = useRef<HTMLSpanElement>(null)
   const gearRef = useRef<HTMLSpanElement>(null)
   const gearBoxRef = useRef<HTMLDivElement>(null)
+  const nitroBarRef = useRef<HTMLDivElement>(null)
+  const nitroFillRef = useRef<HTMLDivElement>(null)
   const throttleRef = useRef<HTMLDivElement>(null)
   const brakeRef = useRef<HTMLDivElement>(null)
   const slipRef = useRef<HTMLDivElement>(null)
@@ -138,6 +140,13 @@ export function Hud({
       if (gearBoxRef.current) {
         gearBoxRef.current.classList.toggle('is-red', t.rpm > 7450)
         gearBoxRef.current.style.setProperty('--rpm', String(clamp(norm, 0, 1)))
+      }
+
+      if (nitroFillRef.current) nitroFillRef.current.style.transform = `scaleX(${clamp(t.nitro, 0, 1)})`
+      if (nitroBarRef.current) {
+        nitroBarRef.current.classList.toggle('is-active', t.nitroActive)
+        nitroBarRef.current.classList.toggle('is-low', t.nitro < 0.16)
+        nitroBarRef.current.classList.toggle('is-full', t.nitro > 0.995)
       }
 
       if (throttleRef.current) throttleRef.current.style.transform = `scaleY(${clamp(t.throttle, 0, 1)})`
@@ -366,6 +375,12 @@ export function Hud({
 
       {/* bottom-right instrument cluster */}
       <div className="hud-cluster" aria-hidden="true">
+        <div className="hud-nitro" ref={nitroBarRef}>
+          <span className="hud-nitro__label">NITRO</span>
+          <div className="hud-nitro__track">
+            <div className="hud-nitro__fill" ref={nitroFillRef} />
+          </div>
+        </div>
         <div className="hud-rpm">
           {Array.from({ length: RPM_SEGMENTS }).map((_, i) => (
             <span

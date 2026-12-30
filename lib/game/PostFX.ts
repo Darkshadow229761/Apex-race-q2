@@ -80,16 +80,18 @@ const SSAO_SHADER = {
 
       float radius = uRadius * (1.0 + clamp(viewDist / 35.0, 0.0, 1.6));
       float occlusion = 0.0;
-      for (int i = 0; i < 12; i++) {
+      // 8 taps instead of 12: visually near-identical contact shadow, noticeably lighter on mid GPUs
+      for (int i = 0; i < 8; i++) {
         float fi = float(i);
         float a = fi * 2.39996323;
-        float z = mix(0.16, 0.96, (fi + 0.5) / 12.0);
+        float z = mix(0.16, 0.96, (fi + 0.5) / 8.0);
         float rr = sqrt(max(0.0, 1.0 - z * z));
         vec2 kxy = mat2(cr, -sr, sr, cr) * (vec2(cos(a), sin(a)) * rr);
         vec3 dir = tangent * kxy.x + bitangent * kxy.y + n * z;
-        float scale = mix(0.28, 1.0, (fi + 1.0) / 12.0);
+        float scale = mix(0.28, 1.0, (fi + 1.0) / 8.0);
         vec3 sp = p + dir * radius * scale;
         vec4 clip = uProj * vec4(sp, 1.0);
+        if (abs(clip.w) < 0.00001) continue;
         vec3 ndc = clip.xyz / clip.w;
         vec2 suv = ndc.xy * 0.5 + 0.5;
         if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0) continue;
@@ -97,7 +99,7 @@ const SSAO_SHADER = {
         float rangeCheck = smoothstep(0.0, 1.0, radius / (abs(p.z - scenePos.z) + 0.0001));
         occlusion += (sp.z > scenePos.z + 0.035 * radius ? 1.0 : 0.0) * rangeCheck;
       }
-      float ao = 1.0 - (occlusion / 12.0) * uIntensity;
+      float ao = 1.0 - (occlusion / 8.0) * uIntensity;
       ao = pow(clamp(ao, 0.0, 1.0), 1.35);
       ao = mix(1.0, ao, clamp(1.5 - viewDist / 75.0, 0.0, 1.0));
       gl_FragColor = vec4(color * ao, 1.0);
@@ -117,6 +119,8 @@ const GRADE_SHADER = {
     uHighlightTint: { value: new THREE.Vector3(1.022, 1.005, 0.972) },
     uGrain: { value: 0.004 },
     uBlur: { value: 0 },
+    uBoost: { value: 0 },
+    uRain: { value: 0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -136,6 +140,8 @@ const GRADE_SHADER = {
     uniform vec3 uHighlightTint;
     uniform float uGrain;
     uniform float uBlur;
+    uniform float uBoost;
+    uniform float uRain;
     varying vec2 vUv;
 
     float hash(vec2 p) {
@@ -153,7 +159,9 @@ const GRADE_SHADER = {
         float wsum = 0.0;
         for (int i = 0; i < 6; i++) {
           float t = float(i) / 5.0;
-          vec2 off = d * (1.0 - t * uBlur * 0.055 * (r2 * 4.0));
+          // Offsets are applied around the screen centre — without the +0.5 the samples land in the
+          // bottom-left quadrant and smear the whole frame (the old radial-blur glitch).
+          vec2 off = 0.5 + d * (1.0 - t * uBlur * 0.055 * (r2 * 4.0));
           acc += texture2D(tDiffuse, off).rgb * (1.0 - t * 0.25);
           wsum += 1.0 - t * 0.25;
         }
@@ -177,6 +185,30 @@ const GRADE_SHADER = {
 
       float vig = smoothstep(1.08, 0.28, length(d * vec2(1.0, 0.86)) * 1.32);
       c *= mix(uVignette, 1.0, vig);
+
+      // Nitro: subtle cool rush streaks hugging the outer edges of the frame.
+      if (uBoost > 0.001) {
+        float edge = smoothstep(0.42, 0.82, length(d * vec2(1.0, 0.9)));
+        float ang = atan(d.y, d.x);
+        float rays = 0.5 + 0.5 * sin(ang * 46.0 + sin(ang * 13.0 + uTime * 9.0) * 2.0);
+        float streakNoise = hash(vec2(floor(ang * 90.0), 3.7));
+        float raysMask = smoothstep(0.45, 0.9, rays * 0.55 + streakNoise * 0.45);
+        c += vec3(0.28, 0.6, 1.0) * uBoost * edge * (0.015 + raysMask * 0.05);
+      }
+
+      // Rain: faint water droplets drifting down the lens, concentrated toward the screen edges.
+      if (uRain > 0.001) {
+        float edgeR = smoothstep(0.1, 0.6, length(d));
+        vec2 duv = vec2(vUv.x * 18.0, vUv.y * 9.0 + uTime * 1.15);
+        vec2 cell = floor(duv);
+        vec2 f = fract(duv) - 0.5;
+        float h = hash(cell);
+        float drop = smoothstep(0.28, 0.04, length(f * vec2(1.0, 0.9)));
+        float slide = smoothstep(0.84, 0.94, h);
+        c += vec3(0.78, 0.88, 1.0) * drop * slide * edgeR * uRain * 0.12;
+        float streak = hash(vec2(floor(vUv.x * 190.0), floor(vUv.y * 6.0 + uTime * 9.0)));
+        c += vec3(0.72, 0.82, 1.0) * smoothstep(0.995, 1.0, streak) * edgeR * uRain * 0.045;
+      }
 
       float grain = hash(gl_FragCoord.xy + fract(uTime) * 97.0) - 0.5;
       c += grain * uGrain * (0.35 + 0.65 * (1.0 - clamp(l2 * 3.0, 0.0, 1.0)));
@@ -223,8 +255,9 @@ export class PostFX {
 
     const depthTexture = new THREE.DepthTexture(this.width, this.height)
     depthTexture.type = THREE.UnsignedIntType
-    // hardware MSAA on the HDR target smooths thin geometry (wires, kerbs, wings) that SMAA alone misses
-    const samples = high ? Math.min(4, renderer.capabilities.maxSamples || 0) : 0
+    // Multisampled HDR targets share a resolved depth texture that some drivers read back as
+    // garbage (flickering black AO patches), so edge smoothing stays on SMAA which is stable everywhere.
+    const samples = 0
     const rt = new THREE.WebGLRenderTarget(this.width, this.height, {
       type: THREE.HalfFloatType,
       depthBuffer: true,
@@ -270,6 +303,14 @@ export class PostFX {
 
   setMotionBlur(amount: number) {
     this.gradePass.uniforms.uBlur.value = Math.max(0, Math.min(1.2, amount))
+  }
+
+  setBoost(amount: number) {
+    this.gradePass.uniforms.uBoost.value = Math.max(0, Math.min(1, amount))
+  }
+
+  setRain(amount: number) {
+    this.gradePass.uniforms.uRain.value = Math.max(0, Math.min(1, amount))
   }
 
   setBrightness(gain: number) {

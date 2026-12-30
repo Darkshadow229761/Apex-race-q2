@@ -19,7 +19,39 @@ export interface AudioVolumes {
   tires: number
   collisions: number
   music: number
+  musicMuted?: boolean
 }
+
+/** MIDI note number → frequency in Hz. */
+const midiHz = (m: number) => 440 * Math.pow(2, (m - 69) / 12)
+
+/**
+ * Original instrumental soundtrack — "Apex Horizon". A calm 8-bar loop at 70 BPM in D major:
+ * warm detuned pad, soft sine/triangle piano melody, sparse bell arpeggio, gentle sub bass and
+ * a tempo-synced delay tail. Scheduled bar-by-bar so the loop is seamless and lyric-free.
+ */
+const TRACK_BEAT = 60 / 70
+const TRACK_BAR = TRACK_BEAT * 4
+const TRACK_CHORDS: { pad: number[]; bass: number }[] = [
+  { pad: [50, 57, 61, 64, 69], bass: 38 },
+  { pad: [50, 57, 61, 64, 69], bass: 38 },
+  { pad: [47, 54, 57, 61, 64], bass: 35 },
+  { pad: [47, 54, 57, 61, 64], bass: 35 },
+  { pad: [43, 50, 54, 59, 62], bass: 31 },
+  { pad: [43, 50, 54, 59, 62], bass: 31 },
+  { pad: [45, 52, 57, 61, 64], bass: 33 },
+  { pad: [45, 52, 57, 61, 64], bass: 33 },
+]
+const TRACK_MELODY: [number, number, number][][] = [
+  [[0, 74, 0.9], [1.5, 78, 0.75], [2.5, 81, 0.7], [3.3, 78, 0.6]],
+  [[0, 76, 0.82], [1.25, 74, 0.7], [2.5, 78, 0.65]],
+  [[0, 74, 0.85], [1.25, 76, 0.72], [2.25, 78, 0.68], [3.25, 81, 0.6]],
+  [[0, 83, 0.82], [1.5, 81, 0.7], [2.5, 78, 0.62]],
+  [[0, 79, 0.85], [1, 83, 0.72], [2.25, 86, 0.68], [3.3, 83, 0.58]],
+  [[0, 81, 0.8], [1.5, 79, 0.68], [2.75, 78, 0.62]],
+  [[0, 76, 0.82], [1, 81, 0.72], [2, 85, 0.66], [3, 83, 0.62]],
+  [[0, 81, 0.82], [1.5, 78, 0.68], [2.5, 76, 0.62], [3.3, 74, 0.56]],
+]
 
 /**
  * Fully procedural racing soundtrack built with the Web Audio API:
@@ -51,6 +83,17 @@ export class RaceAudio {
   private lastPopup = 0
   private musicGain: GainNode | null = null
   private menuMusicOn = false
+  private musicScene: 'off' | 'menu' | 'race' = 'off'
+  private musicMuted = false
+  private musicTimer = 0
+  private nextBarTime = 0
+  private barIndex = 0
+  private padBus: GainNode | null = null
+  private pianoBus: GainNode | null = null
+  private bellBus: GainNode | null = null
+  private delaySend: GainNode | null = null
+  private rainGain: GainNode | null = null
+  private rainAmount = 0
 
   get ready() {
     return this.ctx !== null
@@ -289,61 +332,313 @@ export class RaceAudio {
       this.crowdGain = gain
     }
 
-    /* ---------------- menu ambience pad ---------------- */
+    /* ---------------- rain hiss (wet weather ambience) ---------------- */
+    {
+      const src = ctx.createBufferSource()
+      src.buffer = buf
+      src.loop = true
+      const hp = ctx.createBiquadFilter()
+      hp.type = 'highpass'
+      hp.frequency.value = 850
+      hp.Q.value = 0.4
+      const lp = ctx.createBiquadFilter()
+      lp.type = 'lowpass'
+      lp.frequency.value = 5400
+      const gain = ctx.createGain()
+      gain.gain.value = 0
+      src.connect(hp)
+      hp.connect(lp)
+      lp.connect(gain)
+      gain.connect(fxBus)
+      src.start()
+      this.rainGain = gain
+    }
+
+    /* ---------------- original instrumental soundtrack ---------------- */
     {
       const music = ctx.createGain()
-      music.gain.value = this.menuMusicOn ? this.volumes.music : 0
+      music.gain.value = this.targetMusicGain()
       music.connect(master)
       this.musicGain = music
+
+      // warm pad bus: gentle lowpass with a slow sweep so the chords breathe
+      const padBus = ctx.createGain()
+      padBus.gain.value = 1
       const padFilter = ctx.createBiquadFilter()
       padFilter.type = 'lowpass'
-      padFilter.frequency.value = 480
-      padFilter.Q.value = 0.5
+      padFilter.frequency.value = 780
+      padFilter.Q.value = 0.45
+      padBus.connect(padFilter)
       padFilter.connect(music)
-      const notes: [OscillatorType, number, number][] = [
-        ['triangle', 55, 0],
-        ['sawtooth', 82.41, 0.09],
-        ['triangle', 110, 0.04],
-        ['sawtooth', 164.81, 0.03],
-      ]
-      notes.forEach(([type, freq, gainValue], i) => {
-        const osc = ctx.createOscillator()
-        osc.type = type
-        osc.frequency.value = freq
-        osc.detune.value = (i - 1.5) * 5
-        const g = ctx.createGain()
-        g.gain.value = 0.11 / (1 + i * 0.35)
-        osc.connect(g)
-        g.connect(padFilter)
-        osc.start()
-        void gainValue
-      })
+      this.padBus = padBus
       const lfo = ctx.createOscillator()
       lfo.type = 'sine'
-      lfo.frequency.value = 0.055
+      lfo.frequency.value = 0.045
       const lfoGain = ctx.createGain()
-      lfoGain.gain.value = 170
+      lfoGain.gain.value = 240
       lfo.connect(lfoGain)
       lfoGain.connect(padFilter.frequency)
       lfo.start()
+
+      // piano bus: soft top-end rolloff keeps the melody round and calm
+      const pianoBus = ctx.createGain()
+      pianoBus.gain.value = 1
+      const pianoFilter = ctx.createBiquadFilter()
+      pianoFilter.type = 'lowpass'
+      pianoFilter.frequency.value = 3400
+      pianoBus.connect(pianoFilter)
+      pianoFilter.connect(music)
+      this.pianoBus = pianoBus
+
+      const bellBus = ctx.createGain()
+      bellBus.gain.value = 1
+      bellBus.connect(music)
+      this.bellBus = bellBus
+
+      // dotted-eighth feedback delay: floating ambient tail for piano and bells
+      const delay = ctx.createDelay(1.0)
+      delay.delayTime.value = TRACK_BEAT * 0.75
+      const feedback = ctx.createGain()
+      feedback.gain.value = 0.3
+      const wet = ctx.createGain()
+      wet.gain.value = 0.34
+      delay.connect(feedback)
+      feedback.connect(delay)
+      delay.connect(wet)
+      wet.connect(music)
+      const send = ctx.createGain()
+      send.gain.value = 1
+      send.connect(delay)
+      this.delaySend = send
+    }
+
+    // Start on the next frame of the audio clock and keep the loop scheduler topped up.
+    this.nextBarTime = ctx.currentTime + 0.12
+    this.barIndex = 0
+    this.musicTimer = window.setInterval(() => this.scheduleMusic(), 200)
+    this.scheduleMusic()
+  }
+
+  private targetMusicGain() {
+    if (this.musicScene === 'off' || this.musicMuted) return 0
+    const sceneMul = this.musicScene === 'menu' ? 1 : 0.64
+    return this.volumes.music * sceneMul
+  }
+
+  private applyMusicGain(tau = 0.35) {
+    if (!this.ctx || !this.musicGain) return
+    this.musicGain.gain.setTargetAtTime(this.targetMusicGain(), this.ctx.currentTime, tau)
+  }
+
+  /** Full soundtrack in menus, tucked under the engine while racing. */
+  setMusicScene(scene: 'off' | 'menu' | 'race') {
+    this.musicScene = scene
+    this.menuMusicOn = scene !== 'off'
+    this.applyMusicGain(0.5)
+  }
+
+  setMenuMusic(active: boolean) {
+    this.setMusicScene(active ? 'menu' : 'off')
+  }
+
+  setMusicMuted(muted: boolean) {
+    this.musicMuted = muted
+    this.applyMusicGain(0.12)
+  }
+
+  /** 0..1 rain ambience layer synced with the weather. */
+  setRain(amount: number) {
+    const a = clamp(amount, 0, 1)
+    if (a === this.rainAmount) return
+    this.rainAmount = a
+    if (this.rainGain && this.ctx) {
+      this.rainGain.gain.setTargetAtTime(a * 0.11 * this.volumes.ambient, this.ctx.currentTime, 0.6)
     }
   }
 
-  /** Toggle the quiet ambient pad that plays while browsing menus. */
-  setMenuMusic(active: boolean) {
-    this.menuMusicOn = active
-    if (!this.ctx || !this.musicGain) return
-    this.musicGain.gain.setTargetAtTime(active ? this.volumes.music : 0, this.ctx.currentTime, 0.4)
+  /** Short crowd swell for overtakes and the chequered flag. */
+  crowdCheer(intensity = 1) {
+    const ctx = this.ctx
+    if (!ctx) return
+    const now = ctx.currentTime
+    const src = this.noiseSource()
+    const bp = ctx.createBiquadFilter()
+    bp.type = 'bandpass'
+    bp.frequency.setValueAtTime(760, now)
+    bp.frequency.linearRampToValueAtTime(1150, now + 0.5)
+    bp.Q.value = 0.5
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.0001, now)
+    g.gain.exponentialRampToValueAtTime(0.2 * intensity * this.volumes.ambient, now + 0.28)
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 1.7)
+    src.connect(bp)
+    bp.connect(g)
+    g.connect(this.fxBus)
+    src.start(now)
+    src.stop(now + 1.8)
+  }
+
+  /** Bar-by-bar lookahead scheduler — the 8-bar progression wraps without a seam. */
+  private scheduleMusic() {
+    const ctx = this.ctx
+    if (!ctx) return
+    const now = ctx.currentTime
+    if (this.nextBarTime < now - 0.6) this.nextBarTime = now + 0.1
+    let guard = 0
+    while (this.nextBarTime < now + 1.5 && guard++ < 4) {
+      this.scheduleBar(this.barIndex, this.nextBarTime)
+      this.nextBarTime += TRACK_BAR
+      this.barIndex = (this.barIndex + 1) % TRACK_CHORDS.length
+    }
+  }
+
+  private scheduleBar(index: number, t0: number) {
+    const ctx = this.ctx
+    if (!ctx) return
+    const chord = TRACK_CHORDS[index % TRACK_CHORDS.length]
+    const padOut = this.padBus
+    if (padOut) {
+      for (const note of chord.pad) {
+        const f = midiHz(note)
+        const voices: [OscillatorType, number, number][] = [
+          ['triangle', 1, 0.032],
+          ['sawtooth', 1.003, 0.014],
+        ]
+        for (const [type, mul, level] of voices) {
+          const osc = ctx.createOscillator()
+          osc.type = type
+          osc.frequency.value = f * mul
+          osc.detune.value = (mul - 1) * 1000 + (Math.random() - 0.5) * 6
+          const g = ctx.createGain()
+          g.gain.setValueAtTime(0.0001, t0)
+          g.gain.linearRampToValueAtTime(level, t0 + 1.5)
+          g.gain.setValueAtTime(level, t0 + TRACK_BAR - 0.2)
+          g.gain.linearRampToValueAtTime(0.0001, t0 + TRACK_BAR + 1.9)
+          osc.connect(g)
+          g.connect(padOut)
+          osc.start(t0)
+          osc.stop(t0 + TRACK_BAR + 2.0)
+        }
+      }
+    }
+    const musicOut = this.musicGain
+    if (musicOut) {
+      // gentle sub bass + soft octave
+      const f = midiHz(chord.bass)
+      const sub = ctx.createOscillator()
+      sub.type = 'sine'
+      sub.frequency.value = f
+      const subG = ctx.createGain()
+      subG.gain.setValueAtTime(0.0001, t0)
+      subG.gain.linearRampToValueAtTime(0.085, t0 + 0.3)
+      subG.gain.setValueAtTime(0.085, t0 + TRACK_BAR - 0.35)
+      subG.gain.linearRampToValueAtTime(0.0001, t0 + TRACK_BAR + 0.35)
+      sub.connect(subG)
+      subG.connect(musicOut)
+      sub.start(t0)
+      sub.stop(t0 + TRACK_BAR + 0.4)
+
+      const oct = ctx.createOscillator()
+      oct.type = 'triangle'
+      oct.frequency.value = f * 2
+      const octG = ctx.createGain()
+      octG.gain.setValueAtTime(0.0001, t0)
+      octG.gain.linearRampToValueAtTime(0.011, t0 + 0.4)
+      octG.gain.linearRampToValueAtTime(0.0001, t0 + TRACK_BAR + 0.2)
+      oct.connect(octG)
+      octG.connect(musicOut)
+      oct.start(t0)
+      oct.stop(t0 + TRACK_BAR + 0.3)
+    }
+
+    const melody = TRACK_MELODY[index % TRACK_MELODY.length]
+    for (const [beat, note, vel] of melody) {
+      this.playPiano(midiHz(note), t0 + beat * TRACK_BEAT, vel)
+    }
+    const arpOffsets = [0.5, 1.75, 3.0]
+    for (let k = 0; k < arpOffsets.length; k++) {
+      const note = chord.pad[(index + k * 2) % chord.pad.length] + 12
+      this.playBell(midiHz(note), t0 + arpOffsets[k] * TRACK_BEAT, 0.55 + (k % 2) * 0.2)
+    }
+  }
+
+  private playPiano(freq: number, t: number, vel: number) {
+    const ctx = this.ctx
+    if (!ctx) return
+    const tone = ctx.createGain()
+    tone.gain.value = 1
+    const parts: [number, OscillatorType, number][] = [
+      [1, 'sine', 0.13],
+      [2, 'triangle', 0.03],
+      [3, 'sine', 0.011],
+    ]
+    for (const [mul, type, level] of parts) {
+      const osc = ctx.createOscillator()
+      osc.type = type
+      osc.frequency.value = freq * mul
+      osc.detune.value = (Math.random() - 0.5) * 4
+      const g = ctx.createGain()
+      g.gain.setValueAtTime(0.0001, t)
+      g.gain.linearRampToValueAtTime(level * vel, t + 0.014)
+      g.gain.exponentialRampToValueAtTime(0.0006, t + 2.2)
+      osc.connect(g)
+      g.connect(tone)
+      osc.start(t)
+      osc.stop(t + 2.3)
+    }
+    if (this.pianoBus) tone.connect(this.pianoBus)
+    if (this.delaySend) {
+      const send = ctx.createGain()
+      send.gain.value = 0.4
+      tone.connect(send)
+      send.connect(this.delaySend)
+    }
+  }
+
+  private playBell(freq: number, t: number, vel: number) {
+    const ctx = this.ctx
+    if (!ctx) return
+    const tone = ctx.createGain()
+    tone.gain.value = 1
+    const parts: [number, OscillatorType, number][] = [
+      [1, 'sine', 0.04],
+      [2.01, 'sine', 0.013],
+      [4.02, 'sine', 0.005],
+    ]
+    for (const [mul, type, level] of parts) {
+      const osc = ctx.createOscillator()
+      osc.type = type
+      osc.frequency.value = freq * mul
+      const g = ctx.createGain()
+      g.gain.setValueAtTime(0.0001, t)
+      g.gain.linearRampToValueAtTime(level * vel, t + 0.005)
+      g.gain.exponentialRampToValueAtTime(0.0005, t + 1.7)
+      osc.connect(g)
+      g.connect(tone)
+      osc.start(t)
+      osc.stop(t + 1.8)
+    }
+    if (this.bellBus) tone.connect(this.bellBus)
+    if (this.delaySend) {
+      const send = ctx.createGain()
+      send.gain.value = 0.6
+      tone.connect(send)
+      send.connect(this.delaySend)
+    }
   }
 
   setVolumes(v: Partial<AudioVolumes>) {
-    this.volumes = { ...this.volumes, ...v }
+    if (v.musicMuted !== undefined) this.musicMuted = !!v.musicMuted
+    const { musicMuted: _mutedFlag, ...rest } = v
+    void _mutedFlag
+    this.volumes = { ...this.volumes, ...rest }
     if (!this.ctx) return
     const now = this.ctx.currentTime
     this.master.gain.setTargetAtTime(this.muted ? 0 : this.volumes.master, now, 0.05)
     this.engineBus.gain.setTargetAtTime(this.volumes.engine, now, 0.05)
     this.fxBus.gain.setTargetAtTime(this.volumes.fx, now, 0.05)
-    if (this.musicGain) this.musicGain.gain.setTargetAtTime(this.menuMusicOn ? this.volumes.music : 0, now, 0.2)
+    this.applyMusicGain(0.2)
+    if (this.rainGain) this.rainGain.gain.setTargetAtTime(this.rainAmount * 0.11 * this.volumes.ambient, now, 0.3)
   }
 
   setMuted(muted: boolean) {
@@ -556,6 +851,10 @@ export class RaceAudio {
   }
 
   dispose() {
+    if (this.musicTimer) {
+      window.clearInterval(this.musicTimer)
+      this.musicTimer = 0
+    }
     if (this.ctx) {
       void this.ctx.close()
       this.ctx = null

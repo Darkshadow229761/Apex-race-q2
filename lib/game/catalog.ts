@@ -744,19 +744,22 @@ export function getTrackGeometry(spec: TrackSpec): TrackGeometryInfo {
 /* Weather & time of day                                               */
 /* ------------------------------------------------------------------ */
 
-export type WeatherId = 'clear' | 'overcast' | 'mist'
-export type TimeOfDayId = 'dawn' | 'day' | 'golden' | 'dusk'
+export type WeatherId = 'clear' | 'overcast' | 'mist' | 'rain' | 'rainy-sunset'
+export type TimeOfDayId = 'dawn' | 'day' | 'golden' | 'sunset' | 'dusk'
 
 export const WEATHER_OPTIONS: { id: WeatherId; label: string; blurb: string }[] = [
   { id: 'clear', label: 'CLEAR', blurb: 'Dry track, full grip, high sun' },
   { id: 'overcast', label: 'OVERCAST', blurb: 'Flat light, cool tarmac' },
   { id: 'mist', label: 'MIST', blurb: 'Low visibility, soft light' },
+  { id: 'rain', label: 'RAIN', blurb: 'Wet asphalt, spray and reduced grip' },
+  { id: 'rainy-sunset', label: 'RAINY SUNSET', blurb: 'Orange and purple sunset through falling rain — the cinematic combo' },
 ]
 
 export const TIME_OPTIONS: { id: TimeOfDayId; label: string; blurb: string }[] = [
   { id: 'dawn', label: 'DAWN', blurb: 'Low sun, long shadows' },
   { id: 'day', label: 'MIDDAY', blurb: 'High sun, neutral light' },
   { id: 'golden', label: 'GOLDEN HOUR', blurb: 'Warm evening light' },
+  { id: 'sunset', label: 'SUNSET', blurb: 'Orange, pink and purple skies' },
   { id: 'dusk', label: 'DUSK', blurb: 'Deep orange twilight' },
 ]
 

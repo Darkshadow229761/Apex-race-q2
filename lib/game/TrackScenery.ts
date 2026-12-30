@@ -82,6 +82,10 @@ export interface TrackSceneryHandles {
   group: THREE.Group
   startLightMats: THREE.MeshStandardMaterial[]
   setStartLights: (lit: number, glow?: number) => void
+  /** 0..1: switches the asphalt to a glossy wet surface and reveals the reflective puddles. */
+  setWetness: (wetness: number) => void
+  /** Optional live cube probe texture so puddles reflect the nearby stands, lights and cars. */
+  setPuddleEnvMap: (tex: THREE.Texture | null) => void
 }
 
 export function buildTrackScenery(track: Track, scene: THREE.Scene, anisotropy: number): TrackSceneryHandles {
@@ -122,7 +126,8 @@ export function buildTrackScenery(track: Track, scene: THREE.Scene, anisotropy: 
       const edge = Math.abs(t * 2 - 1)
       const crown = 0.035 * (1 - edge * edge) + 0.012
       roadPos.push(p.x + rx[ii] * lat, p.y + crown, p.z + rz[ii] * lat)
-      roadUv.push(lat / 8.2 + 100, s / 8.2 + 100)
+      // Preserve the original texel density across the widened surface.
+      roadUv.push(lat / (ROAD_HALF * 1.02) + 100, s / 8.2 + 100)
       const shade = 0.82 + 0.18 * (1 - edge * edge * edge)
       roadCol.push(shade, shade, shade)
     }
@@ -251,6 +256,70 @@ export function buildTrackScenery(track: Track, scene: THREE.Scene, anisotropy: 
     marks.renderOrder = 2
     group.add(marks)
   }
+
+  /* ------------------------------------------------------------ */
+  /* Rain puddles (shown only when the track is wet)               */
+  /* ------------------------------------------------------------ */
+  const puddleMat = new THREE.MeshPhysicalMaterial({
+    color: 0x0b1017,
+    roughness: 0.035,
+    metalness: 0.0,
+    clearcoat: 1,
+    clearcoatRoughness: 0.025,
+    envMapIntensity: 1.75,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+  })
+  const puddleGroup = new THREE.Group()
+  puddleGroup.name = 'puddles'
+  puddleGroup.visible = false
+  {
+    const rng = (() => {
+      let s = 4242
+      return () => {
+        s = (s * 1664525 + 1013904223) >>> 0
+        return s / 4294967296
+      }
+    })()
+    const SEG = 14
+    const pos: number[] = []
+    const idx: number[] = []
+    const PUDDLES = 46
+    for (let n = 0; n < PUDDLES; n++) {
+      const s = rng() * track.length
+      const rl = 1.0 + rng() * 1.9 // lateral radius
+      const rs = 1.7 + rng() * 3.4 // along-track radius
+      const maxLat = Math.max(0.4, ROAD_HALF - 1.3 - rl)
+      const lat = (rng() * 2 - 1) * maxLat
+      const crown = 0.035 * (1 - clamp(Math.abs(lat) / ROAD_HALF, 0, 1) ** 2) + 0.03
+      const base = pos.length / 3
+      for (let k = 0; k < SEG; k++) {
+        const a = (k / SEG) * Math.PI * 2
+        const wob = 0.84 + 0.16 * Math.sin(a * 3 + n * 1.7)
+        const dLat = Math.cos(a) * rl * wob
+        const dAlong = Math.sin(a) * rs * wob
+        // Sample the track frame at each point so the puddle bends with the road surface.
+        const p = track.pointAt(s + dAlong, lat + dLat)
+        pos.push(p.x, p.y + crown, p.z)
+      }
+      for (let k = 1; k < SEG - 1; k++) idx.push(base, base + k, base + k + 1)
+    }
+    const pg = new THREE.BufferGeometry()
+    pg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+    pg.setIndex(idx)
+    pg.computeVertexNormals()
+    const puddleMesh = new THREE.Mesh(pg, puddleMat)
+    puddleMesh.renderOrder = 3
+    puddleMesh.receiveShadow = true
+    puddleMesh.name = 'puddle-sheet'
+    puddleGroup.add(puddleMesh)
+  }
+  group.add(puddleGroup)
 
   /* ------------------------------------------------------------ */
   /* White edge lines                                              */
@@ -984,5 +1053,24 @@ export function buildTrackScenery(track: Track, scene: THREE.Scene, anisotropy: 
   }
   setStartLights(0)
 
-  return { group, startLightMats, setStartLights }
+  function setWetness(w: number) {
+    const wet = clamp(w, 0, 1)
+    // Dry tarmac is matte; rain lowers roughness, darkens the albedo and lifts environment reflections.
+    roadMat.roughness = lerp(0.96, 0.52, wet)
+    roadMat.metalness = lerp(0.04, 0.08, wet)
+    roadMat.envMapIntensity = lerp(0.55, 0.8, wet)
+    roadMat.normalScale.set(lerp(0.55, 0.12, wet), lerp(0.55, 0.12, wet))
+    roadMat.color.setScalar(lerp(1, 0.7, wet))
+    puddleGroup.visible = wet > 0.04
+    puddleMat.opacity = 0.82 * wet
+  }
+
+  function setPuddleEnvMap(tex: THREE.Texture | null) {
+    if (puddleMat.envMap === tex) return
+    puddleMat.envMap = tex
+    puddleMat.needsUpdate = true
+  }
+
+  setWetness(0)
+  return { group, startLightMats, setStartLights, setWetness, setPuddleEnvMap }
 }

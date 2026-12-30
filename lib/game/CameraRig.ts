@@ -116,11 +116,13 @@ export class CameraRig {
     dt: number,
     state: RigState,
     player: Vehicle,
-    opts: { countdownElapsed?: number; speedNorm?: number; time?: number; showcase?: boolean },
+    opts: { countdownElapsed?: number; speedNorm?: number; time?: number; showcase?: boolean; boost?: number },
   ) {
     this.time += dt
     const t = this.time
     const speedNorm = clamp(opts.speedNorm ?? Math.abs(player.vLong) / player.tuning.maxSpeed, 0, 1)
+    // Smoothed nitro envelope: widens the lens and eases the camera back slightly under boost.
+    const boost = clamp(opts.boost ?? 0, 0, 1)
     const carPos = player.pos
     const carYaw = player.yaw
     const fx = Math.sin(carYaw)
@@ -238,8 +240,8 @@ export class CameraRig {
       const cinematic = this.mode === 'CINEMATIC'
       const accelKick = clamp(player.longAccel / 14, -1, 1)
       const baseDist = cinematic ? 10.4 : close ? 5.6 : 7.7
-      const dist = baseDist + speedNorm * (close ? 1.9 : cinematic ? 2.4 : 3.1) - accelKick * 0.42
-      const height = (cinematic ? 1.5 + Math.sin(t * 0.33) * 0.85 : close ? 2.15 : 2.95) + speedNorm * 0.32
+      const dist = baseDist + speedNorm * (close ? 1.9 : cinematic ? 2.4 : 3.1) - accelKick * 0.42 + boost * 0.3
+      const height = (cinematic ? 1.5 + Math.sin(t * 0.33) * 0.85 : close ? 2.15 : 2.95) + speedNorm * 0.32 - boost * 0.08
       const sway = cinematic ? Math.sin(t * 0.21) * 2.9 : 0
       const lateralLean = -player.steer * (close ? 0.42 : 0.28) * (0.35 + speedNorm * 0.65) + sway
 
@@ -270,8 +272,13 @@ export class CameraRig {
       this.camera.position.copy(renderPos)
       this.camera.up.set(0, 1, 0)
       this.camera.lookAt(this.lookAt)
-      const targetFov = (cinematic ? 42 : close ? 50 : 55) + speedNorm * (cinematic ? 9 : close ? 11 : 16) + Math.max(0, accelKick) * 2.4 + Math.min(0, accelKick) * -1.2
-      this.fov = lerp(this.fov, clamp(targetFov, 40, 78), 1 - Math.exp(-dt * 5.5))
+      const targetFov =
+        (cinematic ? 42 : close ? 50 : 55) +
+        speedNorm * (cinematic ? 9 : close ? 11 : 16) +
+        Math.max(0, accelKick) * 2.4 +
+        Math.min(0, accelKick) * -1.2 +
+        boost * 5.5
+      this.fov = lerp(this.fov, clamp(targetFov, 40, 82), 1 - Math.exp(-dt * 5.5))
       // subtle roll into the corner
       const roll = -player.steer * speedNorm * (close ? 0.04 : 0.032) - clamp(player.vLat / 22, -1, 1) * 0.02
       this.camera.rotateZ(roll)
@@ -299,7 +306,7 @@ export class CameraRig {
       this.tempQ.setFromEuler(this.tempE)
       this.camera.quaternion.copy(player.visual.root.quaternion).multiply(this.tempQ)
       const baseFov = cockpit ? 60 : hood ? 63 : 65
-      this.fov = lerp(this.fov, baseFov + speedNorm * (cockpit ? 12 : hood ? 13 : 15), 1 - Math.exp(-dt * 3.5))
+      this.fov = lerp(this.fov, baseFov + speedNorm * (cockpit ? 12 : hood ? 13 : 15) + boost * 6, 1 - Math.exp(-dt * 3.5))
       this.applyFov(dt)
     }
     void UP

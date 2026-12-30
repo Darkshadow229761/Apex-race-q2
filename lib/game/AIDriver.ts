@@ -76,8 +76,9 @@ export class AIDriver {
     this.startBoost = 0
 
     const ai = this.config.ai
-    const cornerGrip = 1.52 * 1.13 * this.vehicle.tuning.gripScale
-    const brakeAccel = 23.5 * this.vehicle.tuning.brakeScale
+    const wet = this.track.wetness
+    const cornerGrip = 1.52 * 1.13 * this.vehicle.tuning.gripScale * (1 - 0.13 * wet)
+    const brakeAccel = 23.5 * this.vehicle.tuning.brakeScale * (1 - 0.1 * wet)
     const base = buildSpeedProfile(this.track, cornerGrip, brakeAccel)
     const ds = this.track.spacing
     const N = this.track.N
@@ -158,6 +159,13 @@ export class AIDriver {
     let alongside = false
     let rivalBehind = false
 
+    // Overtaking / awareness distances scale with the widened asphalt so AI still uses the extra room.
+    const widthScale = ROAD_HALF / 8
+    const laneGap = 2.55 * widthScale
+    const passOffset = 2.95 * widthScale
+    const alongsideDist = 2.5 * widthScale
+    const defendDist = 2.2 * widthScale
+
     for (const o of ctx.vehicles) {
       if (o === v) continue
       const dx = o.pos.x - v.pos.x
@@ -170,20 +178,20 @@ export class AIDriver {
       if (along > 1.2 && along < gapLimit) {
         // car ahead
         const lateralGap = o.lateral - v.lateral
-        if (Math.abs(lateralGap) < 2.55) {
+        if (Math.abs(lateralGap) < laneGap) {
           // decide which side to pass
           let side: number
           if (o.lateral > 0.8) side = -1
           else if (o.lateral < -0.8) side = 1
           else side = ai.laneBias >= 0 ? 1 : -1
           // choose the roomier side when the preferred one is cramped
-          const prefLat = o.lateral + side * 2.9
+          const prefLat = o.lateral + side * passOffset
           if (Math.abs(prefLat) > ROAD_HALF - 1.3) {
             const alt = -side
-            const altLat = o.lateral + alt * 2.9
+            const altLat = o.lateral + alt * passOffset
             if (Math.abs(altLat) < Math.abs(prefLat) || Math.abs(altLat) < ROAD_HALF - 1.3) side = alt
           }
-          const passLat = clamp(o.lateral + side * 2.95, -(ROAD_HALF - 1.15), ROAD_HALF - 1.15)
+          const passLat = clamp(o.lateral + side * passOffset, -(ROAD_HALF - 1.3), ROAD_HALF - 1.3)
           if (closing > -1.5 || along < 7) {
             passTarget = passLat
             havePass = true
@@ -196,13 +204,13 @@ export class AIDriver {
       } else if (along > -8 && along <= 1.2) {
         // alongside or just behind
         const lateralAbs = Math.abs(sideDist)
-        if (lateralAbs < 2.5) {
+        if (lateralAbs < alongsideDist) {
           alongside = true
           avoid += sideDist >= 0 ? -1 : 1
         }
       } else if (along < -1.5 && along > -15) {
         // car behind — defend the inside if we are a defender
-        if (ai.defense > 0.55 && Math.abs(o.lateral - v.lateral) < 2.2 && o.vLong > v.vLong - 1) {
+        if (ai.defense > 0.55 && Math.abs(o.lateral - v.lateral) < defendDist && o.vLong > v.vLong - 1) {
           rivalBehind = true
         }
       }
@@ -233,7 +241,7 @@ export class AIDriver {
     if (rivalBehind && !this.cruise) {
       // cover the inside of the next corner
       const kAhead = track.curvature[mod(i0 + Math.round((8 + speed * 0.25) / track.spacing), N)]
-      const inside = Math.sign(kAhead) * 2.2
+      const inside = Math.sign(kAhead) * 2.55
       targetOffset = lerp(targetOffset, inside, 0.55 * ai.defense)
     }
     if (alongside) targetOffset += avoid * 1.1
@@ -244,7 +252,7 @@ export class AIDriver {
     const fiTarget = mod(v.s + lookMeters, L) / L
     const targetLat =
       lerp(track.racingLine[Math.floor(fiTarget * N) % N], track.racingLine[i0], 0.28) * ai.lineUse + this.targetOffset
-    const clampedLat = clamp(targetLat, -(ROAD_HALF - 1.25), ROAD_HALF - 1.25)
+    const clampedLat = clamp(targetLat, -(ROAD_HALF - 1.4), ROAD_HALF - 1.4)
     const tp = track.pointAt(v.s + lookMeters, clampedLat)
     let steerCmd = v.steerToPoint(tp.x, tp.z, lerp(2.9, 1.95, clamp(speed / 75, 0, 1)))
     // driver-specific steering noise: real hands are never perfectly still

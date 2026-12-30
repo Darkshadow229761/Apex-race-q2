@@ -87,6 +87,8 @@ export class Track {
   readonly bounds = { minX: 0, maxX: 0, minZ: 0, maxZ: 0, centerX: 0, centerZ: 0 }
   readonly mapPoints: [number, number][]
   readonly cornerCount: number
+  /** 0..1 wetness set by the atmosphere. Dampens surface grip without making the car undriveable. */
+  wetness = 0
 
   /**
    * Route control points are authored as [x, z, elevation] (metres, before scaling).
@@ -241,8 +243,9 @@ export class Track {
       ll[i] = wLo - 1.05
       lr[i] = wRo - 1.05
 
-      // inside of the corner for the reference racing line
-      lineRaw[i] = clamp(kVerySmooth[i] * 225, -3.35, 3.35)
+      // inside of the corner for the reference racing line, scaled with the wider asphalt
+      const lineScale = ROAD_HALF / 8.0
+      lineRaw[i] = clamp(kVerySmooth[i] * 225 * lineScale, -3.35 * lineScale, 3.35 * lineScale)
     }
 
     const lineSmooth = smoothArray(lineRaw, 10, 2)
@@ -251,7 +254,7 @@ export class Track {
       this.runoffRight[i] = runR[i]
       this.limitLeft[i] = ll[i]
       this.limitRight[i] = lr[i]
-      this.racingLine[i] = clamp(lineSmooth[i], -3.3, 3.3)
+      this.racingLine[i] = clamp(lineSmooth[i], -3.3 * (ROAD_HALF / 8.0), 3.3 * (ROAD_HALF / 8.0))
     }
 
     // Count distinct corners for UI copy
@@ -460,7 +463,7 @@ export class Track {
     const col = slot % 2
     const back = 7.5 + row * 7.2 + (col === 1 ? 2.3 : 0)
     const s = this.length - back
-    const lateral = col === 0 ? -2.7 : 2.7
+    const lateral = col === 0 ? -ROAD_HALF * 0.33 : ROAD_HALF * 0.33
     const pt = this.pointAt(s)
     return {
       s,
@@ -484,15 +487,16 @@ export class Track {
     const runoff = side ? this.arrAt(this.runoffRight, fi) : this.arrAt(this.runoffLeft, fi)
     const gravel = (side ? this.gravelRight[Math.floor(fi) % this.N] : this.gravelLeft[Math.floor(fi) % this.N]) === 1
     const abs = Math.abs(lateral)
-    if (abs <= ROAD_HALF - 0.15) return { grip: 1, rough: 0, type: 'tarmac' as const }
-    if (kerb && abs <= ROAD_HALF + KERB_WIDTH) return { grip: 0.93, rough: 0.55, type: 'kerb' as const }
+    const wet = this.wetness
+    if (abs <= ROAD_HALF - 0.15) return { grip: 1 - 0.13 * wet, rough: 0.05 * wet, type: 'tarmac' as const }
+    if (kerb && abs <= ROAD_HALF + KERB_WIDTH) return { grip: 0.93 - 0.1 * wet, rough: 0.55, type: 'kerb' as const }
     if (abs <= ROAD_HALF + (kerb ? KERB_WIDTH : 0.15) + 0.25) {
-      return { grip: 0.82, rough: 0.35, type: 'edge' as const }
+      return { grip: 0.82 - 0.09 * wet, rough: 0.35, type: 'edge' as const }
     }
     if (gravel && abs <= ROAD_HALF + KERB_WIDTH + runoff) {
-      return { grip: 0.5, rough: 1, type: 'gravel' as const }
+      return { grip: 0.5 - 0.14 * wet, rough: 1, type: 'gravel' as const }
     }
-    return { grip: 0.46, rough: 1, type: 'grass' as const }
+    return { grip: 0.46 - 0.14 * wet, rough: 1, type: 'grass' as const }
   }
 
   limitAt(s: number, lateral: number) {

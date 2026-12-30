@@ -1,13 +1,13 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Camera, RotateCcw } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Camera, RotateCcw, Zap } from 'lucide-react'
 import type { RaceGame } from '@/lib/game/RaceGame'
 import type { TouchSettings } from '@/lib/game/settings'
 import { requestTiltPermission, tiltEngine, tiltNeedsPermission, tiltSupported } from '@/lib/game/tilt'
 import { TiltMeter, type TiltMeterHandle } from './TiltMeter'
 
-type PedalKey = 'throttle' | 'brake' | 'handbrake'
+type PedalKey = 'throttle' | 'brake' | 'handbrake' | 'nitro'
 type HoldButton = 'left' | 'right'
 type TiltState = 'off' | 'checking' | 'ready' | 'needs-permission' | 'denied' | 'unsupported'
 
@@ -23,10 +23,14 @@ function clamp1(v: number) {
 }
 
 export function TouchControls({ gameRef, touch }: TouchControlsProps) {
-  const [pedals, setPedals] = useState<Record<PedalKey, boolean>>({ throttle: false, brake: false, handbrake: false })
+  const [pedals, setPedals] = useState<Record<PedalKey, boolean>>({ throttle: false, brake: false, handbrake: false, nitro: false })
   const [holds, setHolds] = useState<Record<HoldButton, boolean>>({ left: false, right: false })
   const [dragging, setDragging] = useState(false)
-  const [tiltState, setTiltState] = useState<TiltState>('off')
+  // Gyro steering is the default on supported touch devices; manual steering is the fallback.
+  const gyroRequested = touch.gyroEnabled !== false
+  const [tiltState, setTiltState] = useState<TiltState>(() =>
+    gyroRequested ? (tiltSupported() ? 'checking' : 'unsupported') : 'off',
+  )
 
   const wheelRef = useRef<HTMLDivElement>(null)
   const padRef = useRef<HTMLDivElement>(null)
@@ -197,6 +201,12 @@ export function TouchControls({ gameRef, touch }: TouchControlsProps) {
     tiltEngine.start()
     tiltUnsubRef.current = tiltEngine.subscribe((snapshot) => {
       if (tiltSessionRef.current !== session) return
+      if (snapshot.state === 'unavailable') {
+        // No sensor stream on this device after all — drop back to the selected manual mode.
+        setTiltState('unsupported')
+        stopTiltSession()
+        return
+      }
       gameRef.current?.setTiltSteer(snapshot.steer)
       tiltMeterRef.current?.update(snapshot)
     })
@@ -204,7 +214,7 @@ export function TouchControls({ gameRef, touch }: TouchControlsProps) {
   }, [gameRef, stopTiltSession])
 
   useEffect(() => {
-    if (touch.steerMode !== 'tilt') {
+    if (!gyroRequested) {
       stopTiltSession()
       setTiltState('off')
       return
@@ -239,7 +249,7 @@ export function TouchControls({ gameRef, touch }: TouchControlsProps) {
       cancelled = true
       stopTiltSession()
     }
-  }, [touch.steerMode, startTiltSession, stopTiltSession])
+  }, [gyroRequested, startTiltSession, stopTiltSession])
 
   useEffect(() => {
     tiltEngine.setSensitivity(touch.tiltSensitivity)
@@ -278,7 +288,7 @@ export function TouchControls({ gameRef, touch }: TouchControlsProps) {
     steerPointerRef.current = null
     const game = gameRef.current
     if (!game) return
-    ;(['left', 'right', 'throttle', 'brake', 'handbrake'] as const).forEach((k) => game.setTouch(k, false))
+    ;(['left', 'right', 'throttle', 'brake', 'handbrake', 'nitro'] as const).forEach((k) => game.setTouch(k, false))
     game.setTouchSteer(null)
     game.setTiltSteer(null)
     paintSteer(0)
@@ -304,7 +314,7 @@ export function TouchControls({ gameRef, touch }: TouchControlsProps) {
       cancelRecenter()
       steerPointerRef.current = null
       paintSteer(0)
-      setPedals({ throttle: false, brake: false, handbrake: false })
+      setPedals({ throttle: false, brake: false, handbrake: false, nitro: false })
       setHolds({ left: false, right: false })
       setDragging(false)
     }
@@ -315,7 +325,11 @@ export function TouchControls({ gameRef, touch }: TouchControlsProps) {
     }
   }, [paintSteer, releaseAll])
 
-  const mode = touch.steerMode
+  // Gyro wins whenever it is enabled and the device has a working sensor; otherwise fall back
+  // to the manual steering mode the player picked (virtual wheel or touch arrows).
+  const gyroActive = gyroRequested && tiltState !== 'off' && tiltState !== 'unsupported'
+  const manualMode: 'wheel' | 'buttons' = touch.steerMode === 'buttons' ? 'buttons' : 'wheel'
+  const mode: 'wheel' | 'buttons' | 'tilt' = gyroActive ? 'tilt' : manualMode
   const layoutClass = touch.layout === 'mirrored' ? ' touch--mirrored' : ''
   const steeringInteractive = mode === 'wheel'
 
@@ -359,16 +373,14 @@ export function TouchControls({ gameRef, touch }: TouchControlsProps) {
                 onClick={enableTilt}
                 onContextMenu={(e) => e.preventDefault()}
               >
-                {tiltState === 'denied' ? 'ALLOW MOTION ACCESS' : 'ENABLE TILT'}
+                {tiltState === 'denied' ? 'ALLOW MOTION ACCESS' : 'ENABLE GYRO'}
               </button>
             ) : null}
             {tiltState === 'denied' ? (
               <p className="touch-tilt__note">
-                Motion access is blocked. Allow Motion &amp; Orientation in your browser&apos;s site settings, then reload.
+                Motion access is blocked. Allow Motion &amp; Orientation in your browser&apos;s site settings, then reload. Or turn off
+                Gyroscope Steering in Settings → Controls to use manual steering.
               </p>
-            ) : null}
-            {tiltState === 'unsupported' ? (
-              <p className="touch-tilt__note">No motion sensor detected. Pick ARROWS or WHEEL in Settings.</p>
             ) : null}
           </div>
         ) : (
@@ -401,6 +413,16 @@ export function TouchControls({ gameRef, touch }: TouchControlsProps) {
 
       <div className="touch__pedal-zone">
         <div className="touch__utility">
+          <button
+            type="button"
+            className={`touch-chip touch-chip--nitro${pedals.nitro ? ' is-down' : ''}`}
+            aria-label="Nitro boost"
+            aria-pressed={pedals.nitro}
+            {...pedalHandlers('nitro')}
+          >
+            <Zap aria-hidden="true" size={13} />
+            NITRO
+          </button>
           <button
             type="button"
             className={`touch-chip${pedals.handbrake ? ' is-down' : ''}`}
