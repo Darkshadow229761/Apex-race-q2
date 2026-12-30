@@ -25,6 +25,7 @@ import {
   getPaint,
   getPlayerConfig,
   getTrack,
+  type CarCustomization,
   type TrackSpec,
 } from './catalog'
 import {
@@ -109,6 +110,8 @@ export class RaceGame {
   private trackSpec: TrackSpec
   private playerCarId = DEFAULT_CAR_ID
   private playerPaintId = ''
+  private playerCustom: CarCustomization = {}
+  private playerCustomKey = ''
   private aiActive = true
   private readonly input = new InputManager((action) => this.handleDriveAction(action))
   private driving: DrivingSettings = {
@@ -197,6 +200,7 @@ export class RaceGame {
       mode: 'race',
       carId: DEFAULT_CAR_ID,
       paintId: getCar(DEFAULT_CAR_ID).paints[0].id,
+      custom: {},
       trackId: this.trackSpec.id,
       weather: 'clear',
       timeOfDay: 'golden',
@@ -245,15 +249,15 @@ export class RaceGame {
     this.rig = new CameraRig(window.innerWidth / Math.max(1, window.innerHeight))
 
     // ---- create the player first, then six independent opponents ----
-    const playerConfig = getPlayerConfig(this.playerCarId, this.playerPaintId)
-    const playerVisual = createCarVisual(playerConfig, 8)
+    const playerConfig = getPlayerConfig(this.playerCarId, this.playerPaintId, this.playerCustom)
+    const playerVisual = createCarVisual(playerConfig, 8, { detail: 'full' })
     this.scene.add(playerVisual.root)
     this.player = new Vehicle(playerConfig, playerVisual, true)
     this.player.tuning = { ...AUTO_DRIVER_TUNING }
     this.vehicles.push(this.player)
 
     AI_DRIVERS.forEach((cfg, i) => {
-      const visual = createCarVisual(cfg, this.qualityHigh ? 8 : 4)
+      const visual = createCarVisual(cfg, this.qualityHigh ? 8 : 4, { detail: 'lite' })
       this.scene.add(visual.root)
       const v = new Vehicle(cfg, visual, false)
       this.vehicles.push(v)
@@ -454,25 +458,30 @@ export class RaceGame {
 
   /* ---------------- car & showcase ---------------- */
 
-  private applyPlayerCar(carId: string, paintId: string): boolean {
+  private applyPlayerCar(carId: string, paintId: string, custom?: CarCustomization): boolean {
     const car = getCar(carId)
     const paint = getPaint(car, paintId)
-    if (this.playerCarId === car.id && this.playerPaintId === paint.id) return false
+    const nextCustom = custom ?? {}
+    const nextKey = JSON.stringify(nextCustom)
+    if (this.playerCarId === car.id && this.playerPaintId === paint.id && this.playerCustomKey === nextKey) return false
     this.playerCarId = car.id
     this.playerPaintId = paint.id
-    const cfg = getPlayerConfig(car.id, paint.id)
+    this.playerCustom = nextCustom
+    this.playerCustomKey = nextKey
+    const cfg = getPlayerConfig(car.id, paint.id, nextCustom)
     this.scene.remove(this.player.visual.root)
-    this.player.visual = createCarVisual(cfg, this.aniso)
+    this.player.visual = createCarVisual(cfg, this.aniso, { detail: 'full' })
     this.player.config = cfg
     this.scene.add(this.player.visual.root)
     this.applyProbeToVisual(this.player.visual.reflective)
     this.applyTunings(this.setup.difficulty)
+    if (this.phase !== 'menu') this.player.visual.root.visible = true
     return true
   }
 
   /** Update the car displayed in the menu showcase (and the player car for the next race). */
-  setShowcaseCar(carId: string, paintId: string) {
-    if (!this.applyPlayerCar(carId, paintId)) return
+  setShowcaseCar(carId: string, paintId: string, custom?: CarCustomization) {
+    if (!this.applyPlayerCar(carId, paintId, custom)) return
     if (this.phase === 'menu') this.placeOnGrid()
   }
 
@@ -644,7 +653,7 @@ export class RaceGame {
 
     this.aiActive = setup.mode === 'race' || setup.mode === 'career'
     if (!this.aiActive) this.setup.laps = 99
-    this.applyPlayerCar(setup.carId, setup.paintId)
+    this.applyPlayerCar(setup.carId, setup.paintId, setup.custom)
     this.applyDriving(setup.assists)
     this.env.applyAtmosphere(setup.timeOfDay, setup.weather)
     this.rig.setMode(setup.camera)

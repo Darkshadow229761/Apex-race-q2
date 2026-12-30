@@ -1,3 +1,5 @@
+import type { CarBodyId, WheelStyleId } from './carStyles'
+
 export const WORLD_SCALE = 1.12
 /** Half-width of the asphalt. Widened ~18% over the original 8.0 m for overtaking room. */
 export const ROAD_HALF = 9.4
@@ -103,6 +105,15 @@ export interface CarLivery {
   stripeColor: number
   metallic: number
   roughness: number
+  /** Body archetype (see carStyles.ts). Defaults to the sports coupe. */
+  body?: CarBodyId
+  /** Wheel design. Defaults to the split five-spoke. */
+  wheel?: WheelStyleId
+  /** Glass tint colour and opacity (0..1) applied to the greenhouse. */
+  tint?: number
+  tintOpacity?: number
+  /** Interior upholstery colour. */
+  interior?: number
 }
 
 export interface DriverConfig {
@@ -150,6 +161,8 @@ export const DRIVERS: DriverConfig[] = [
       stripeColor: 0xff4a1c,
       metallic: 0.35,
       roughness: 0.24,
+      body: 'coupe',
+      wheel: 'twin5',
     },
     ai: {
       laneBias: 0,
@@ -184,6 +197,8 @@ export const DRIVERS: DriverConfig[] = [
       stripeColor: 0xf1ede4,
       metallic: 0.5,
       roughness: 0.23,
+      body: 'supercar',
+      wheel: 'star',
     },
     ai: {
       laneBias: -1.1,
@@ -218,6 +233,8 @@ export const DRIVERS: DriverConfig[] = [
       stripeColor: 0xf0f1f2,
       metallic: 0.55,
       roughness: 0.25,
+      body: 'sedan',
+      wheel: 'split10',
     },
     ai: {
       laneBias: 1.3,
@@ -252,6 +269,8 @@ export const DRIVERS: DriverConfig[] = [
       stripeColor: 0xd9b458,
       metallic: 0.6,
       roughness: 0.27,
+      body: 'coupe',
+      wheel: 'star',
     },
     ai: {
       laneBias: 0.4,
@@ -286,6 +305,8 @@ export const DRIVERS: DriverConfig[] = [
       stripeColor: 0xff6a2a,
       metallic: 0.7,
       roughness: 0.32,
+      body: 'muscle',
+      wheel: 'star',
     },
     ai: {
       laneBias: -1.6,
@@ -320,6 +341,8 @@ export const DRIVERS: DriverConfig[] = [
       stripeColor: 0x17181b,
       metallic: 0.45,
       roughness: 0.26,
+      body: 'coupe',
+      wheel: 'mesh',
     },
     ai: {
       laneBias: 0.2,
@@ -354,6 +377,8 @@ export const DRIVERS: DriverConfig[] = [
       stripeColor: 0xb91f28,
       metallic: 0.68,
       roughness: 0.29,
+      body: 'jdm',
+      wheel: 'twin5',
     },
     ai: {
       laneBias: 1.7,

@@ -1,27 +1,55 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { ChevronRight, Columns2 } from 'lucide-react'
-import { CARS, getCar, getCarStats, getPaint } from '@/lib/game/catalog'
+import { ChevronRight, Columns2, RotateCcw } from 'lucide-react'
+import {
+  CALIPER_OPTIONS,
+  CARS,
+  INTERIOR_OPTIONS,
+  LIVERY_OPTIONS,
+  RIM_OPTIONS,
+  TINT_OPTIONS,
+  WHEEL_NAMES,
+  getCar,
+  getCarStats,
+  getPaint,
+  type CarCustomization,
+} from '@/lib/game/catalog'
+import type { WheelStyleId } from '@/lib/game/carStyles'
 import { GarageViewer } from './GarageViewer'
 import { ScreenHeader, StatLine } from './ui'
 
 interface GarageScreenProps {
   carId: string
   paintId: string
-  onSelect: (carId: string, paintId: string) => void
+  custom: CarCustomization
+  onSelect: (carId: string, paintId: string, custom: CarCustomization) => void
   onBack: () => void
   onRace: () => void
 }
 
-export function GarageScreen({ carId, paintId, onSelect, onBack, onRace }: GarageScreenProps) {
+const WHEEL_ORDER: WheelStyleId[] = ['twin5', 'mesh', 'star', 'aero', 'split10', 'classic']
+const WHEEL_SHORT: Record<WheelStyleId, string> = {
+  twin5: 'TWIN 5',
+  mesh: 'MESH',
+  star: 'STAR',
+  aero: 'AERO',
+  split10: 'SPLIT 10',
+  classic: 'WIRE',
+}
+
+const hex = (n: number) => `#${n.toString(16).padStart(6, '0')}`
+
+export function GarageScreen({ carId, paintId, custom, onSelect, onBack, onRace }: GarageScreenProps) {
   const [compare, setCompare] = useState(false)
+  const [interiorView, setInteriorView] = useState(false)
   const car = getCar(carId)
   const paint = getPaint(car, paintId)
   const stats = getCarStats(car)
   const baseline = CARS[0]
   const baseStats = getCarStats(baseline)
   const allStats = useMemo(() => CARS.map((c) => getCarStats(c)), [])
+  const hasCustom = Object.keys(custom).length > 0
   const max = useMemo(
     () => ({
       hp: Math.max(...allStats.map((s) => s.hp)),
@@ -35,10 +63,13 @@ export function GarageScreen({ carId, paintId, onSelect, onBack, onRace }: Garag
   )
 
   const delta = (a: number, b: number) => (compare ? Math.round(a - b) : null)
+  const patch = (next: Partial<CarCustomization>) => onSelect(car.id, paint.id, { ...custom, ...next })
+  const livery = custom.livery ?? car.stripes
+  const wheel = custom.wheel ?? car.wheel
 
   return (
     <section className="screen garage" aria-label="Garage">
-      <GarageViewer carId={car.id} paintId={paint.id} className="garage__viewer" />
+      <GarageViewer carId={car.id} paintId={paint.id} custom={custom} interiorView={interiorView} className="garage__viewer" />
       <div className="garage__vignette" aria-hidden="true" />
 
       <ScreenHeader kicker="GARAGE · VEHICLE BAY" title="Select Vehicle" onBack={onBack} backLabel="Main Menu">
@@ -75,7 +106,10 @@ export function GarageScreen({ carId, paintId, onSelect, onBack, onRace }: Garag
                     role="option"
                     aria-selected={active}
                     className={`garage-item${active ? ' is-active' : ''}`}
-                    onClick={() => onSelect(c.id, c.paints[0].id)}
+                    onClick={() => {
+                      setInteriorView(false)
+                      onSelect(c.id, c.paints[0].id, {})
+                    }}
                   >
                     <span className="garage-item__make">{c.manufacturer}</span>
                     <span className="garage-item__name">{c.name}</span>
@@ -90,9 +124,21 @@ export function GarageScreen({ carId, paintId, onSelect, onBack, onRace }: Garag
           </ul>
         </aside>
 
-        <div className="garage__stage" aria-hidden="true">
-          <span className="garage__stage-hint">DRAG TO ROTATE · SCROLL TO ZOOM</span>
-          <span className="garage__stage-name">{car.name}</span>
+        <div className="garage__stage">
+          <span className="garage__stage-hint" aria-hidden="true">
+            DRAG TO ROTATE · SCROLL TO ZOOM
+          </span>
+          <span className="garage__stage-name" aria-hidden="true">
+            {car.name}
+          </span>
+          <button
+            type="button"
+            className={`btn btn--ghost btn--sm garage__view-toggle${interiorView ? ' is-active' : ''}`}
+            aria-pressed={interiorView}
+            onClick={() => setInteriorView((v) => !v)}
+          >
+            {interiorView ? 'EXTERIOR VIEW' : 'INTERIOR VIEW'}
+          </button>
         </div>
 
         <aside className="garage__detail panel" aria-label="Vehicle specification">
@@ -105,23 +151,143 @@ export function GarageScreen({ carId, paintId, onSelect, onBack, onRace }: Garag
           </header>
 
           <div className="garage-paints">
+            <span className="garage-custom__label">PAINT</span>
             <div className="garage-paints__row" role="group" aria-label="Paint selection">
               {car.paints.map((p) => (
                 <button
                   key={p.id}
                   type="button"
                   className={`swatch${p.id === paint.id ? ' is-active' : ''}`}
-                  style={{ background: `#${p.primary.toString(16).padStart(6, '0')}` }}
+                  style={{ background: hex(p.primary) }}
                   aria-label={`${p.name} paint`}
                   aria-pressed={p.id === paint.id}
                   title={p.name}
-                  onClick={() => onSelect(car.id, p.id)}
+                  onClick={() => onSelect(car.id, p.id, custom)}
                 />
               ))}
             </div>
             <span className="garage-paints__name">
               {paint.name} · {paint.finish.toUpperCase()}
             </span>
+          </div>
+
+          <div className="garage-custom" role="group" aria-label="Vehicle customization">
+            <div className="garage-custom__row">
+              <span className="garage-custom__label">LIVERY</span>
+              <div className="garage-custom__chips">
+                {LIVERY_OPTIONS.map((o) => (
+                  <button
+                    key={o.id}
+                    type="button"
+                    className={`chip${livery === o.id ? ' is-active' : ''}`}
+                    aria-pressed={livery === o.id}
+                    onClick={() => patch({ livery: o.id })}
+                  >
+                    {o.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="garage-custom__row">
+              <span className="garage-custom__label">WHEELS</span>
+              <div className="garage-custom__chips">
+                {WHEEL_ORDER.map((w) => (
+                  <button
+                    key={w}
+                    type="button"
+                    className={`chip${wheel === w ? ' is-active' : ''}`}
+                    aria-pressed={wheel === w}
+                    title={WHEEL_NAMES[w]}
+                    onClick={() => patch({ wheel: w })}
+                  >
+                    {WHEEL_SHORT[w]}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="garage-custom__row">
+              <span className="garage-custom__label">RIM FINISH</span>
+              <div className="garage-custom__swatches" role="group" aria-label="Rim finish">
+                {RIM_OPTIONS.map((o) => (
+                  <button
+                    key={o.id}
+                    type="button"
+                    className={`swatch swatch--sm${custom.rim === o.id ? ' is-active' : ''}`}
+                    style={{ background: hex(o.color) }}
+                    aria-label={`${o.name} rim finish`}
+                    aria-pressed={custom.rim === o.id}
+                    title={o.name}
+                    onClick={() => patch({ rim: custom.rim === o.id ? undefined : o.id })}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <div className="garage-custom__row">
+              <span className="garage-custom__label">CALIPERS</span>
+              <div className="garage-custom__swatches" role="group" aria-label="Brake caliper colour">
+                {CALIPER_OPTIONS.map((o) => (
+                  <button
+                    key={o.id}
+                    type="button"
+                    className={`swatch swatch--sm${custom.caliper === o.id ? ' is-active' : ''}`}
+                    style={{ background: hex(o.color) }}
+                    aria-label={`${o.name} calipers`}
+                    aria-pressed={custom.caliper === o.id}
+                    title={o.name}
+                    onClick={() => patch({ caliper: custom.caliper === o.id ? undefined : o.id })}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <div className="garage-custom__row">
+              <span className="garage-custom__label">GLASS TINT</span>
+              <div className="garage-custom__swatches" role="group" aria-label="Window tint">
+                {TINT_OPTIONS.map((o) => (
+                  <button
+                    key={o.id}
+                    type="button"
+                    className={`swatch swatch--sm${(custom.tint ?? 'light') === o.id ? ' is-active' : ''}`}
+                    style={{ background: hex(o.color) }}
+                    aria-label={`${o.name} glass`}
+                    aria-pressed={(custom.tint ?? 'light') === o.id}
+                    title={o.name}
+                    onClick={() => patch({ tint: custom.tint === o.id ? undefined : o.id })}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <div className="garage-custom__row">
+              <span className="garage-custom__label">INTERIOR</span>
+              <div className="garage-custom__swatches" role="group" aria-label="Interior upholstery">
+                {INTERIOR_OPTIONS.map((o) => (
+                  <button
+                    key={o.id}
+                    type="button"
+                    className={`swatch swatch--sm${custom.interior === o.id ? ' is-active' : ''}`}
+                    style={{ background: hex(o.color) }}
+                    aria-label={o.name}
+                    aria-pressed={custom.interior === o.id}
+                    title={o.name}
+                    onClick={() => patch({ interior: custom.interior === o.id ? undefined : o.id })}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className="garage-custom__reset"
+              onClick={() => onSelect(car.id, paint.id, {})}
+              disabled={!hasCustom}
+            >
+              <RotateCcw aria-hidden="true" size={12} />
+              RESET TO FACTORY SPEC
+            </button>
           </div>
 
           <dl className="garage-specs">

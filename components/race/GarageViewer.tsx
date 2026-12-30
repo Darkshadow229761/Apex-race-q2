@@ -4,11 +4,14 @@ import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { createCarVisual, type CarVisual } from '@/lib/game/CarModel'
-import { getPlayerConfig } from '@/lib/game/catalog'
+import { getPlayerConfig, type CarCustomization } from '@/lib/game/catalog'
 
 interface GarageViewerProps {
   carId: string
   paintId: string
+  custom?: CarCustomization
+  /** Driver-eye view into the cabin instead of the exterior turntable. */
+  interiorView?: boolean
   className?: string
 }
 
@@ -16,13 +19,16 @@ interface GarageViewerProps {
  * Self-contained studio renderer for the garage: hard-edged carbon studio with a
  * polished floor, emissive strip lighting and a rotatable show car.
  */
-export function GarageViewer({ carId, paintId, className = '' }: GarageViewerProps) {
+export function GarageViewer({ carId, paintId, custom, interiorView = false, className = '' }: GarageViewerProps) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const apiRef = useRef<{ setCar: (carId: string, paintId: string) => void } | null>(null)
+  const apiRef = useRef<{ setCar: (carId: string, paintId: string, custom?: CarCustomization) => void } | null>(null)
   const carIdRef = useRef(carId)
   const paintIdRef = useRef(paintId)
+  const customRef = useRef<CarCustomization | undefined>(custom)
+  const interiorRef = useRef(interiorView)
   const rotateRef = useRef<{ set: (rot: number) => void } | null>(null)
+  const customKey = JSON.stringify(custom ?? {})
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -159,10 +165,11 @@ export function GarageViewer({ carId, paintId, className = '' }: GarageViewerPro
     let lastInteract = -10
 
     const clock = new THREE.Clock()
-    const setCar = (id: string, pId: string) => {
+    const setCar = (id: string, pId: string, c?: CarCustomization) => {
       if (currentVisual) turntable.remove(currentVisual.root)
-      const visual = createCarVisual(getPlayerConfig(id, pId), 4)
+      const visual = createCarVisual(getPlayerConfig(id, pId, c), 4, { detail: 'full' })
       visual.root.position.y = 0.02
+      visual.updateCluster(0, 900, 1)
       turntable.add(visual.root)
       currentVisual = visual
     }
@@ -172,7 +179,7 @@ export function GarageViewer({ carId, paintId, className = '' }: GarageViewerPro
         targetRot = r
       },
     }
-    setCar(carIdRef.current, paintIdRef.current)
+    setCar(carIdRef.current, paintIdRef.current, customRef.current)
 
     /* ---------------- interaction ---------------- */
     const onDown = (e: PointerEvent) => {
@@ -241,10 +248,22 @@ export function GarageViewer({ carId, paintId, className = '' }: GarageViewerPro
       if (!dragging && t - lastInteract > 2.4) targetRot += dt * 0.16
       rot += (targetRot - rot) * (1 - Math.exp(-dt * 6))
       turntable.rotation.y = rot
-      const dist = fitDist * zoom
-      const ang = 0.72 + Math.sin(t * 0.07) * 0.045
-      camera.position.set(Math.sin(ang) * dist, 2.12 + Math.sin(t * 0.1) * 0.05, Math.cos(ang) * dist)
-      camera.lookAt(0, 0.66, 0)
+      if (interiorRef.current && currentVisual) {
+        // Driver-eye interior inspection: sit where the driver sits and look down the bonnet.
+        turntable.updateMatrixWorld(true)
+        const eye = currentVisual.lean.localToWorld(currentVisual.cockpitEye.clone())
+        const fwd = new THREE.Vector3(0, 0.05, 1).transformDirection(currentVisual.root.matrixWorld)
+        camera.position.copy(eye)
+        camera.lookAt(eye.clone().add(fwd))
+        camera.fov = 62
+      } else {
+        const dist = fitDist * zoom
+        const ang = 0.72 + Math.sin(t * 0.07) * 0.045
+        camera.position.set(Math.sin(ang) * dist, 2.12 + Math.sin(t * 0.1) * 0.05, Math.cos(ang) * dist)
+        camera.lookAt(0, 0.66, 0)
+        camera.fov = 34
+      }
+      camera.updateProjectionMatrix()
       renderer.render(scene, camera)
     }
     raf = requestAnimationFrame(tick)
@@ -264,11 +283,18 @@ export function GarageViewer({ carId, paintId, className = '' }: GarageViewerPro
   }, [])
 
   useEffect(() => {
+    interiorRef.current = interiorView
+  }, [interiorView])
+
+  useEffect(() => {
     carIdRef.current = carId
     paintIdRef.current = paintId
-    apiRef.current?.setCar(carId, paintId)
+    customRef.current = custom
+    apiRef.current?.setCar(carId, paintId, custom)
     rotateRef.current?.set(0.62)
-  }, [carId, paintId])
+    // customKey captures the custom object's contents
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [carId, paintId, customKey])
 
   return (
     <div ref={wrapRef} className={`garage-viewer ${className}`}>

@@ -1,5 +1,5 @@
 import type { CameraMode, Difficulty, GridPosition } from './config'
-import type { TimeOfDayId, WeatherId } from './catalog'
+import type { CarCustomization, TimeOfDayId, WeatherId } from './catalog'
 
 export type RacePhase = 'loading' | 'menu' | 'countdown' | 'racing' | 'finished'
 export type RaceMode = 'race' | 'career' | 'timetrial' | 'freedrive'
@@ -20,6 +20,8 @@ export interface RaceSetup {
   mode: RaceMode
   carId: string
   paintId: string
+  /** Wheel, rim, caliper, tint, interior and livery preferences for the player car. */
+  custom: CarCustomization
   trackId: string
   weather: WeatherId
   timeOfDay: TimeOfDayId

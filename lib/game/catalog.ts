@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import type { CarBodyId, WheelStyleId } from './carStyles'
 import {
   PLAYER_DRIVER,
   TRACK_CONTROL_POINTS,
@@ -41,6 +42,10 @@ export interface CarSpec {
   drivetrain: Drivetrain
   engine: string
   weightKg: number
+  /** Body archetype — determines silhouette, wheelbase, aero and lighting signature. */
+  body: CarBodyId
+  /** Factory wheel design. */
+  wheel: WheelStyleId
   stripes: CarLivery['stripes']
   secondary: number
   accent: number
@@ -80,6 +85,8 @@ export const CARS: CarSpec[] = [
     id: 'apex-gt-r',
     name: 'GT-R',
     manufacturer: 'APEX MOTORWORKS',
+    body: 'gt',
+    wheel: 'mesh',
     team: 'APEX FACTORY',
     year: 2024,
     carClass: 'GT-R · FACTORY',
@@ -105,6 +112,8 @@ export const CARS: CarSpec[] = [
     id: 'apex-rs-clubsport',
     name: 'RS Clubsport',
     manufacturer: 'APEX MOTORWORKS',
+    body: 'coupe',
+    wheel: 'twin5',
     team: 'APEX FACTORY',
     year: 2023,
     carClass: 'GT-R · CLUBSPORT',
@@ -129,6 +138,8 @@ export const CARS: CarSpec[] = [
     id: 'veloce-corsa',
     name: '458 Corsa',
     manufacturer: 'VELOCE CORSE',
+    body: 'supercar',
+    wheel: 'star',
     team: 'VELOCE CORSE',
     year: 2024,
     carClass: 'GT-R · CORSA',
@@ -153,6 +164,8 @@ export const CARS: CarSpec[] = [
     id: 'nordlicht-m8',
     name: 'M8 GTR',
     manufacturer: 'NORDLICHT',
+    body: 'sedan',
+    wheel: 'split10',
     team: 'NORDLICHT',
     year: 2024,
     carClass: 'GT-R · AWD',
@@ -177,6 +190,8 @@ export const CARS: CarSpec[] = [
     id: 'kestrel-720',
     name: '720 Spyder',
     manufacturer: 'KESTREL GP',
+    body: 'coupe',
+    wheel: 'star',
     team: 'KESTREL GP',
     year: 2023,
     carClass: 'GT-R · SPYDER',
@@ -201,6 +216,8 @@ export const CARS: CarSpec[] = [
     id: 'orbital-v12',
     name: 'V12 S',
     manufacturer: 'ORBITAL MOTORWORKS',
+    body: 'muscle',
+    wheel: 'star',
     team: 'ORBITAL MOTORWORKS',
     year: 2022,
     carClass: 'GT-R · V12',
@@ -225,6 +242,8 @@ export const CARS: CarSpec[] = [
     id: 'solaris-gts',
     name: 'GTS Coupe',
     manufacturer: 'SOLARIS RACING',
+    body: 'coupe',
+    wheel: 'mesh',
     team: 'SOLARIS RACING',
     year: 2024,
     carClass: 'GT-R · GTS',
@@ -249,6 +268,8 @@ export const CARS: CarSpec[] = [
     id: 'aquila-type-r',
     name: 'Type-R',
     manufacturer: 'AQUILA CORSE',
+    body: 'jdm',
+    wheel: 'twin5',
     team: 'AQUILA CORSE',
     year: 2023,
     carClass: 'GT-R · TYPE-R',
@@ -273,6 +294,8 @@ export const CARS: CarSpec[] = [
     id: 'meridian-valkyrie',
     name: 'Valkyrie GT',
     manufacturer: 'MERIDIAN AUTOMOBILI',
+    body: 'hyper',
+    wheel: 'aero',
     team: 'MERIDIAN AUTOMOBILI',
     year: 2025,
     carClass: 'GT-R · PROTOTIPO',
@@ -297,6 +320,8 @@ export const CARS: CarSpec[] = [
     id: 'stella-r4',
     name: 'R4 Competizione',
     manufacturer: 'STELLA COMPETIZIONE',
+    body: 'jdm',
+    wheel: 'star',
     team: 'STELLA COMPETIZIONE',
     year: 2024,
     carClass: 'GT-R · R4',
@@ -321,6 +346,8 @@ export const CARS: CarSpec[] = [
     id: 'halvard-rx9',
     name: 'RX-9 Track',
     manufacturer: 'HALVARD MOTOR',
+    body: 'prototype',
+    wheel: 'mesh',
     team: 'HALVARD MOTORSPORT',
     year: 2024,
     carClass: 'GT-R · TRACK',
@@ -345,6 +372,8 @@ export const CARS: CarSpec[] = [
     id: 'tessera-e-proto',
     name: 'E-Prototype',
     manufacturer: 'TESSERA DYNAMICS',
+    body: 'ev',
+    wheel: 'aero',
     team: 'TESSERA WORKS',
     year: 2026,
     carClass: 'GT-R · E-PROTO',
@@ -369,6 +398,8 @@ export const CARS: CarSpec[] = [
     id: 'aurelia-250',
     name: '250 Stradale',
     manufacturer: 'AURELIA CARROZZERIA',
+    body: 'classic',
+    wheel: 'classic',
     team: 'AURELIA CLASSICO',
     year: 1965,
     carClass: 'GT-R · CLASSICO',
@@ -393,6 +424,8 @@ export const CARS: CarSpec[] = [
     id: 'vanta-xr',
     name: 'XR Hypercar',
     manufacturer: 'VANTA ATELIER',
+    body: 'hyper',
+    wheel: 'aero',
     team: 'VANTA FACTORY',
     year: 2026,
     carClass: 'GT-R · HYPERCAR',
@@ -425,30 +458,120 @@ export function getPaint(car: CarSpec, paintId: string | null | undefined): Pain
   return car.paints.find((p) => p.id === paintId) ?? car.paints[0]
 }
 
-export function liveryForCar(car: CarSpec, paintId?: string | null): CarLivery {
+/* ------------------------------------------------------------------ */
+/* Customization                                                       */
+/* ------------------------------------------------------------------ */
+
+export type RimFinishId = 'silver' | 'graphite' | 'black' | 'bronze' | 'chrome' | 'white'
+export type CaliperId = 'red' | 'yellow' | 'orange' | 'blue' | 'green' | 'black' | 'silver'
+export type TintId = 'clear' | 'light' | 'smoke' | 'dark'
+export type InteriorId = 'black' | 'tan' | 'oxblood' | 'ivory' | 'alcantara'
+
+export const RIM_OPTIONS: { id: RimFinishId; name: string; color: number }[] = [
+  { id: 'silver', name: 'Silver', color: 0xc9ccd0 },
+  { id: 'graphite', name: 'Graphite', color: 0x4a4f56 },
+  { id: 'black', name: 'Satin Black', color: 0x16181b },
+  { id: 'bronze', name: 'Bronze', color: 0x9a6a2f },
+  { id: 'chrome', name: 'Chrome', color: 0xe8ecf0 },
+  { id: 'white', name: 'White', color: 0xeceef0 },
+]
+
+export const CALIPER_OPTIONS: { id: CaliperId; name: string; color: number }[] = [
+  { id: 'red', name: 'Red', color: 0xd2222c },
+  { id: 'yellow', name: 'Yellow', color: 0xe7bd3f },
+  { id: 'orange', name: 'Orange', color: 0xff5a1f },
+  { id: 'blue', name: 'Blue', color: 0x1b6ad1 },
+  { id: 'green', name: 'Green', color: 0x39b54a },
+  { id: 'black', name: 'Black', color: 0x141518 },
+  { id: 'silver', name: 'Silver', color: 0x9ea3a9 },
+]
+
+export const TINT_OPTIONS: { id: TintId; name: string; color: number; opacity: number }[] = [
+  { id: 'clear', name: 'Clear', color: 0xbfd6e4, opacity: 0.26 },
+  { id: 'light', name: 'Light Tint', color: 0x7c98a6, opacity: 0.36 },
+  { id: 'smoke', name: 'Smoked', color: 0x31414c, opacity: 0.46 },
+  { id: 'dark', name: 'Dark Privacy', color: 0x0d141b, opacity: 0.6 },
+]
+
+export const INTERIOR_OPTIONS: { id: InteriorId; name: string; color: number }[] = [
+  { id: 'black', name: 'Black Leather', color: 0x151618 },
+  { id: 'tan', name: 'Tan Leather', color: 0x8a5a2b },
+  { id: 'oxblood', name: 'Oxblood', color: 0x5c1616 },
+  { id: 'ivory', name: 'Ivory', color: 0xcfc4ad },
+  { id: 'alcantara', name: 'Alcantara', color: 0x23262b },
+]
+
+export const LIVERY_OPTIONS: { id: CarLivery['stripes']; name: string }[] = [
+  { id: 'none', name: 'Clean' },
+  { id: 'center', name: 'Centre Stripe' },
+  { id: 'twin', name: 'Twin Stripe' },
+]
+
+export const WHEEL_NAMES: Record<WheelStyleId, string> = {
+  twin5: 'Twin 5-Spoke',
+  mesh: 'Y-Mesh',
+  star: 'Star 5-Spoke',
+  aero: 'Aero Turbine',
+  classic: 'Wire Classic',
+  split10: 'Split 10-Spoke',
+}
+
+export interface CarCustomization {
+  livery?: CarLivery['stripes']
+  wheel?: WheelStyleId
+  rim?: RimFinishId
+  caliper?: CaliperId
+  tint?: TintId
+  interior?: InteriorId
+}
+
+/** Drops unknown ids from persisted customization payloads. */
+export function sanitizeCustomization(raw: unknown): CarCustomization {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  const out: CarCustomization = {}
+  if (LIVERY_OPTIONS.some((o) => o.id === r.livery)) out.livery = r.livery as CarCustomization['livery']
+  if (typeof r.wheel === 'string' && r.wheel in WHEEL_NAMES) out.wheel = r.wheel as WheelStyleId
+  if (RIM_OPTIONS.some((o) => o.id === r.rim)) out.rim = r.rim as RimFinishId
+  if (CALIPER_OPTIONS.some((o) => o.id === r.caliper)) out.caliper = r.caliper as CaliperId
+  if (TINT_OPTIONS.some((o) => o.id === r.tint)) out.tint = r.tint as TintId
+  if (INTERIOR_OPTIONS.some((o) => o.id === r.interior)) out.interior = r.interior as InteriorId
+  return out
+}
+
+export function liveryForCar(car: CarSpec, paintId?: string | null, custom?: CarCustomization): CarLivery {
   const p = getPaint(car, paintId)
   const f = finishProps[p.finish]
+  const c = custom ?? {}
+  const rim = RIM_OPTIONS.find((o) => o.id === c.rim)
+  const caliper = CALIPER_OPTIONS.find((o) => o.id === c.caliper)
+  const tint = TINT_OPTIONS.find((o) => o.id === c.tint)
+  const interior = INTERIOR_OPTIONS.find((o) => o.id === c.interior)
   return {
     primary: p.primary,
     secondary: car.secondary,
     accent: car.accent,
-    alloy: car.alloy,
-    caliper: car.caliper,
-    stripes: car.stripes,
+    alloy: rim ? rim.color : car.alloy,
+    caliper: caliper ? caliper.color : car.caliper,
+    stripes: c.livery ?? car.stripes,
     stripeColor: p.stripe,
     metallic: f.metallic,
     roughness: f.roughness,
+    body: car.body,
+    wheel: c.wheel ?? car.wheel,
+    tint: tint ? tint.color : 0x1a2530,
+    tintOpacity: tint ? tint.opacity : 0.34,
+    interior: interior ? interior.color : 0x17181b,
   }
 }
 
-/** Player driver config for the selected car and paint. */
-export function getPlayerConfig(carId: string, paintId?: string | null): DriverConfig {
+/** Player driver config for the selected car, paint and customization. */
+export function getPlayerConfig(carId: string, paintId?: string | null, custom?: CarCustomization): DriverConfig {
   const car = getCar(carId)
   return {
     ...PLAYER_DRIVER,
     team: car.team,
     shortTeam: car.manufacturer.split(' ')[0],
-    livery: liveryForCar(car, paintId),
+    livery: liveryForCar(car, paintId, custom),
   }
 }
 

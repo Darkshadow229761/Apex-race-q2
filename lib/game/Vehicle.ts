@@ -576,6 +576,7 @@ export class Vehicle {
     const v = this.visual
     v.root.position.copy(this.pos)
     v.root.rotation.y = this.yaw
+    v.updateCluster(this.kmh, this.rpm, this.gear)
     // body roll, pitch and heave from the actual accelerations the chassis is generating
     const rollTarget = clamp(this.latAccel / 22, -1, 1) * 0.062
     const pitchTarget = clamp(this.longAccel / 26, -1, 1) * 0.042 - this.burn * 0.014 * (throttle > 0.4 ? 1 : 0)

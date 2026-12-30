@@ -350,9 +350,12 @@ export class CameraRig {
       // on-board cameras locked to the chassis
       const hood = this.mode === 'HOOD'
       const cockpit = this.mode === 'COCKPIT'
-      const lx = 0
-      const ly = cockpit ? 0.99 : hood ? 0.93 : 0.5
-      const lz = cockpit ? -0.05 : hood ? 0.82 : 2.42
+      // Eye points come from the car model so every body shape gets its own
+      // driver eye-line, bonnet mount and bumper height.
+      const eye = cockpit ? player.visual.cockpitEye : hood ? player.visual.hoodEye : player.visual.bumperEye
+      const lx = cockpit ? eye.x : 0
+      const ly = eye.y
+      const lz = eye.z
       const pos = player.localToWorld(lx, ly, lz)
       const amp = ((player.offTrack ? 0.011 + speedNorm * 0.02 : 0) + player.bump * 0.013 + speedNorm * speedNorm * 0.0022) * (cockpit ? 0.7 : 1)
       const sx = Math.sin(t * 67.3) * amp + Math.sin(t * 31.1) * amp * 0.6

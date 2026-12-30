@@ -11,6 +11,7 @@ import {
   getTrack,
   getTrackGeometry,
   nextTrackId,
+  sanitizeCustomization,
 } from '@/lib/game/catalog'
 import {
   DEFAULT_CAREER,
@@ -74,6 +75,7 @@ function buildDefaultSetup(): RaceSetup {
     mode: 'race',
     carId: DEFAULT_CAR_ID,
     paintId: getCar(DEFAULT_CAR_ID).paints[0].id,
+    custom: {},
     trackId: DEFAULT_TRACK_ID,
     weather: 'clear',
     timeOfDay: 'golden',
@@ -103,6 +105,7 @@ function loadSetup(): RaceSetup {
       mode,
       carId: car.id,
       paintId: getPaint(car, s.paintId).id,
+      custom: sanitizeCustomization(s.custom),
       trackId: getTrack(s.trackId).id,
       weather:
         s.weather === 'overcast' || s.weather === 'mist' || s.weather === 'clear' || s.weather === 'rain' || s.weather === 'rainy-sunset'
@@ -331,7 +334,7 @@ export function RaceExperience() {
           ;(window as unknown as { __apexGame?: RaceGame }).__apexGame = game
         }
         game.applySettings(settingsRef.current)
-        game.setShowcaseCar(setupRef.current.carId, setupRef.current.paintId)
+        game.setShowcaseCar(setupRef.current.carId, setupRef.current.paintId, setupRef.current.custom)
         game.setAtmosphere(setupRef.current.weather, setupRef.current.timeOfDay)
         game.setMuted(mutedRef.current)
 
@@ -461,7 +464,7 @@ export function RaceExperience() {
     }
     const game = gameRef.current
     if (!game || phaseRef.current !== 'menu') return
-    game.setShowcaseCar(setup.carId, setup.paintId)
+    game.setShowcaseCar(setup.carId, setup.paintId, setup.custom)
     game.setAtmosphere(setup.weather, setup.timeOfDay)
   }, [setup])
 
@@ -992,7 +995,8 @@ export function RaceExperience() {
         <GarageScreen
           carId={setup.carId}
           paintId={setup.paintId}
-          onSelect={(carId, paintId) => changeSetup({ carId, paintId })}
+          custom={setup.custom}
+          onSelect={(carId, paintId, custom) => changeSetup({ carId, paintId, custom })}
           onBack={garageBack}
           onRace={() => setScreenNow('prep')}
         />
